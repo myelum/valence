@@ -1,0 +1,1446 @@
+{
+  "meta": {
+    "n": 18836,
+    "dev9_unconstrained_lr_note": "Unconstrained DEV9* OOF LR put negative weight (-0.158) on handicapped 384-tok 1-ep UniXcoder; below reports strictly non-negative convex cascades (w=0.20, w=0.35, handoff w=1.00)."
+  },
+  "sweeps": {
+    "Small_51.6KB_to_UniXcoder_raw__fuse_w20": [
+      {
+        "macro_auc": 0.82658,
+        "dedup_macro_auc": 0.826967,
+        "pooled_auc": 0.814622,
+        "per_proj_auc": {
+          "cassandra": 0.817364,
+          "groovy": 0.783825,
+          "kafka": 0.870364,
+          "zookeeper": 0.834765
+        },
+        "acc": 0.747823,
+        "brier": 0.171905,
+        "ds": 78.796,
+        "recall_at_20pct_lald": 0.668461,
+        "dev9_q": 0.0,
+        "esc_rate": 0.0,
+        "mean_e2e_ms": 0.0895,
+        "speedup_vs_unix": 28.5
+      },
+      {
+        "macro_auc": 0.826049,
+        "dedup_macro_auc": 0.826435,
+        "pooled_auc": 0.814632,
+        "per_proj_auc": {
+          "cassandra": 0.817551,
+          "groovy": 0.783499,
+          "kafka": 0.870227,
+          "zookeeper": 0.83292
+        },
+        "acc": 0.744585,
+        "brier": 0.171696,
+        "ds": 78.644,
+        "recall_at_20pct_lald": 0.669767,
+        "dev9_q": 0.15,
+        "esc_rate": 0.1081,
+        "mean_e2e_ms": 0.3652,
+        "speedup_vs_unix": 6.98
+      },
+      {
+        "macro_auc": 0.825412,
+        "dedup_macro_auc": 0.825796,
+        "pooled_auc": 0.814439,
+        "per_proj_auc": {
+          "cassandra": 0.817363,
+          "groovy": 0.783182,
+          "kafka": 0.869601,
+          "zookeeper": 0.831502
+        },
+        "acc": 0.744585,
+        "brier": 0.171723,
+        "ds": 78.643,
+        "recall_at_20pct_lald": 0.66944,
+        "dev9_q": 0.3,
+        "esc_rate": 0.2071,
+        "mean_e2e_ms": 0.6178,
+        "speedup_vs_unix": 4.13
+      },
+      {
+        "macro_auc": 0.824662,
+        "dedup_macro_auc": 0.825044,
+        "pooled_auc": 0.814486,
+        "per_proj_auc": {
+          "cassandra": 0.817126,
+          "groovy": 0.782759,
+          "kafka": 0.870047,
+          "zookeeper": 0.828715
+        },
+        "acc": 0.744585,
+        "brier": 0.171809,
+        "ds": 78.639,
+        "recall_at_20pct_lald": 0.670093,
+        "dev9_q": 0.5,
+        "esc_rate": 0.3985,
+        "mean_e2e_ms": 1.106,
+        "speedup_vs_unix": 2.31
+      },
+      {
+        "macro_auc": 0.824029,
+        "dedup_macro_auc": 0.824412,
+        "pooled_auc": 0.814846,
+        "per_proj_auc": {
+          "cassandra": 0.81707,
+          "groovy": 0.781878,
+          "kafka": 0.870932,
+          "zookeeper": 0.826235
+        },
+        "acc": 0.744585,
+        "brier": 0.172009,
+        "ds": 78.629,
+        "recall_at_20pct_lald": 0.670909,
+        "dev9_q": 1.0,
+        "esc_rate": 1.0,
+        "mean_e2e_ms": 2.6403,
+        "speedup_vs_unix": 0.97
+      }
+    ],
+    "Small_51.6KB_to_UniXcoder_raw__fuse_w35": [
+      {
+        "macro_auc": 0.82658,
+        "dedup_macro_auc": 0.826967,
+        "pooled_auc": 0.814622,
+        "per_proj_auc": {
+          "cassandra": 0.817364,
+          "groovy": 0.783825,
+          "kafka": 0.870364,
+          "zookeeper": 0.834765
+        },
+        "acc": 0.747823,
+        "brier": 0.171905,
+        "ds": 78.796,
+        "recall_at_20pct_lald": 0.668461,
+        "dev9_q": 0.0,
+        "esc_rate": 0.0,
+        "mean_e2e_ms": 0.0895,
+        "speedup_vs_unix": 28.5
+      },
+      {
+        "macro_auc": 0.825573,
+        "dedup_macro_auc": 0.825957,
+        "pooled_auc": 0.814464,
+        "per_proj_auc": {
+          "cassandra": 0.817474,
+          "groovy": 0.783126,
+          "kafka": 0.870141,
+          "zookeeper": 0.831549
+        },
+        "acc": 0.744054,
+        "brier": 0.171674,
+        "ds": 78.619,
+        "recall_at_20pct_lald": 0.669114,
+        "dev9_q": 0.15,
+        "esc_rate": 0.1081,
+        "mean_e2e_ms": 0.3652,
+        "speedup_vs_unix": 6.98
+      },
+      {
+        "macro_auc": 0.824156,
+        "dedup_macro_auc": 0.824538,
+        "pooled_auc": 0.814062,
+        "per_proj_auc": {
+          "cassandra": 0.817266,
+          "groovy": 0.782253,
+          "kafka": 0.868801,
+          "zookeeper": 0.828306
+        },
+        "acc": 0.744054,
+        "brier": 0.171831,
+        "ds": 78.611,
+        "recall_at_20pct_lald": 0.668625,
+        "dev9_q": 0.3,
+        "esc_rate": 0.2071,
+        "mean_e2e_ms": 0.6178,
+        "speedup_vs_unix": 4.13
+      },
+      {
+        "macro_auc": 0.822422,
+        "dedup_macro_auc": 0.822799,
+        "pooled_auc": 0.813684,
+        "per_proj_auc": {
+          "cassandra": 0.816531,
+          "groovy": 0.780682,
+          "kafka": 0.8693,
+          "zookeeper": 0.823175
+        },
+        "acc": 0.744054,
+        "brier": 0.172118,
+        "ds": 78.597,
+        "recall_at_20pct_lald": 0.668625,
+        "dev9_q": 0.5,
+        "esc_rate": 0.3985,
+        "mean_e2e_ms": 1.106,
+        "speedup_vs_unix": 2.31
+      },
+      {
+        "macro_auc": 0.820528,
+        "dedup_macro_auc": 0.8209,
+        "pooled_auc": 0.813421,
+        "per_proj_auc": {
+          "cassandra": 0.815561,
+          "groovy": 0.77864,
+          "kafka": 0.86984,
+          "zookeeper": 0.818071
+        },
+        "acc": 0.744054,
+        "brier": 0.17261,
+        "ds": 78.572,
+        "recall_at_20pct_lald": 0.669114,
+        "dev9_q": 1.0,
+        "esc_rate": 1.0,
+        "mean_e2e_ms": 2.6403,
+        "speedup_vs_unix": 0.97
+      }
+    ],
+    "Small_51.6KB_to_UniXcoder_raw__handoff_w100": [
+      {
+        "macro_auc": 0.82658,
+        "dedup_macro_auc": 0.826967,
+        "pooled_auc": 0.814622,
+        "per_proj_auc": {
+          "cassandra": 0.817364,
+          "groovy": 0.783825,
+          "kafka": 0.870364,
+          "zookeeper": 0.834765
+        },
+        "acc": 0.747823,
+        "brier": 0.171905,
+        "ds": 78.796,
+        "recall_at_20pct_lald": 0.668461,
+        "dev9_q": 0.0,
+        "esc_rate": 0.0,
+        "mean_e2e_ms": 0.0895,
+        "speedup_vs_unix": 28.5
+      },
+      {
+        "macro_auc": 0.821952,
+        "dedup_macro_auc": 0.822329,
+        "pooled_auc": 0.812308,
+        "per_proj_auc": {
+          "cassandra": 0.816183,
+          "groovy": 0.780098,
+          "kafka": 0.867701,
+          "zookeeper": 0.823828
+        },
+        "acc": 0.743417,
+        "brier": 0.172921,
+        "ds": 78.525,
+        "recall_at_20pct_lald": 0.665851,
+        "dev9_q": 0.15,
+        "esc_rate": 0.1081,
+        "mean_e2e_ms": 0.3652,
+        "speedup_vs_unix": 6.98
+      },
+      {
+        "macro_auc": 0.81603,
+        "dedup_macro_auc": 0.816394,
+        "pooled_auc": 0.809242,
+        "per_proj_auc": {
+          "cassandra": 0.814654,
+          "groovy": 0.773668,
+          "kafka": 0.860447,
+          "zookeeper": 0.815351
+        },
+        "acc": 0.744107,
+        "brier": 0.174713,
+        "ds": 78.47,
+        "recall_at_20pct_lald": 0.660956,
+        "dev9_q": 0.3,
+        "esc_rate": 0.2071,
+        "mean_e2e_ms": 0.6178,
+        "speedup_vs_unix": 4.13
+      },
+      {
+        "macro_auc": 0.806486,
+        "dedup_macro_auc": 0.80683,
+        "pooled_auc": 0.803139,
+        "per_proj_auc": {
+          "cassandra": 0.8077,
+          "groovy": 0.760465,
+          "kafka": 0.861201,
+          "zookeeper": 0.796577
+        },
+        "acc": 0.742037,
+        "brier": 0.177227,
+        "ds": 78.24,
+        "recall_at_20pct_lald": 0.654756,
+        "dev9_q": 0.5,
+        "esc_rate": 0.3985,
+        "mean_e2e_ms": 1.106,
+        "speedup_vs_unix": 2.31
+      },
+      {
+        "macro_auc": 0.794485,
+        "dedup_macro_auc": 0.794667,
+        "pooled_auc": 0.796798,
+        "per_proj_auc": {
+          "cassandra": 0.799453,
+          "groovy": 0.752218,
+          "kafka": 0.853936,
+          "zookeeper": 0.772335
+        },
+        "acc": 0.741293,
+        "brier": 0.180397,
+        "ds": 78.045,
+        "recall_at_20pct_lald": 0.646598,
+        "dev9_q": 1.0,
+        "esc_rate": 1.0,
+        "mean_e2e_ms": 2.6403,
+        "speedup_vs_unix": 0.97
+      }
+    ],
+    "Small_51.6KB_to_UniXcoder_platt__fuse_w20": [
+      {
+        "macro_auc": 0.82658,
+        "dedup_macro_auc": 0.826967,
+        "pooled_auc": 0.814622,
+        "per_proj_auc": {
+          "cassandra": 0.817364,
+          "groovy": 0.783825,
+          "kafka": 0.870364,
+          "zookeeper": 0.834765
+        },
+        "acc": 0.747823,
+        "brier": 0.171905,
+        "ds": 78.796,
+        "recall_at_20pct_lald": 0.668461,
+        "dev9_q": 0.0,
+        "esc_rate": 0.0,
+        "mean_e2e_ms": 0.0895,
+        "speedup_vs_unix": 28.5
+      },
+      {
+        "macro_auc": 0.826276,
+        "dedup_macro_auc": 0.826662,
+        "pooled_auc": 0.814651,
+        "per_proj_auc": {
+          "cassandra": 0.817498,
+          "groovy": 0.78363,
+          "kafka": 0.870334,
+          "zookeeper": 0.83364
+        },
+        "acc": 0.740019,
+        "brier": 0.17245,
+        "ds": 78.378,
+        "recall_at_20pct_lald": 0.668625,
+        "dev9_q": 0.15,
+        "esc_rate": 0.1081,
+        "mean_e2e_ms": 0.3652,
+        "speedup_vs_unix": 6.98
+      },
+      {
+        "macro_auc": 0.825889,
+        "dedup_macro_auc": 0.826274,
+        "pooled_auc": 0.814514,
+        "per_proj_auc": {
+          "cassandra": 0.817333,
+          "groovy": 0.783414,
+          "kafka": 0.86988,
+          "zookeeper": 0.832927
+        },
+        "acc": 0.740019,
+        "brier": 0.172691,
+        "ds": 78.366,
+        "recall_at_20pct_lald": 0.66944,
+        "dev9_q": 0.3,
+        "esc_rate": 0.2071,
+        "mean_e2e_ms": 0.6178,
+        "speedup_vs_unix": 4.13
+      },
+      {
+        "macro_auc": 0.825501,
+        "dedup_macro_auc": 0.825885,
+        "pooled_auc": 0.814635,
+        "per_proj_auc": {
+          "cassandra": 0.817286,
+          "groovy": 0.78323,
+          "kafka": 0.870334,
+          "zookeeper": 0.831153
+        },
+        "acc": 0.740019,
+        "brier": 0.172629,
+        "ds": 78.37,
+        "recall_at_20pct_lald": 0.66993,
+        "dev9_q": 0.5,
+        "esc_rate": 0.3985,
+        "mean_e2e_ms": 1.106,
+        "speedup_vs_unix": 2.31
+      },
+      {
+        "macro_auc": 0.82542,
+        "dedup_macro_auc": 0.825803,
+        "pooled_auc": 0.815344,
+        "per_proj_auc": {
+          "cassandra": 0.817532,
+          "groovy": 0.783001,
+          "kafka": 0.871115,
+          "zookeeper": 0.830031
+        },
+        "acc": 0.740019,
+        "brier": 0.171883,
+        "ds": 78.407,
+        "recall_at_20pct_lald": 0.669277,
+        "dev9_q": 1.0,
+        "esc_rate": 1.0,
+        "mean_e2e_ms": 2.6403,
+        "speedup_vs_unix": 0.97
+      }
+    ],
+    "Small_51.6KB_to_UniXcoder_platt__fuse_w35": [
+      {
+        "macro_auc": 0.82658,
+        "dedup_macro_auc": 0.826967,
+        "pooled_auc": 0.814622,
+        "per_proj_auc": {
+          "cassandra": 0.817364,
+          "groovy": 0.783825,
+          "kafka": 0.870364,
+          "zookeeper": 0.834765
+        },
+        "acc": 0.747823,
+        "brier": 0.171905,
+        "ds": 78.796,
+        "recall_at_20pct_lald": 0.668461,
+        "dev9_q": 0.0,
+        "esc_rate": 0.0,
+        "mean_e2e_ms": 0.0895,
+        "speedup_vs_unix": 28.5
+      },
+      {
+        "macro_auc": 0.825925,
+        "dedup_macro_auc": 0.826311,
+        "pooled_auc": 0.814591,
+        "per_proj_auc": {
+          "cassandra": 0.817522,
+          "groovy": 0.78341,
+          "kafka": 0.870175,
+          "zookeeper": 0.832594
+        },
+        "acc": 0.737524,
+        "brier": 0.172919,
+        "ds": 78.23,
+        "recall_at_20pct_lald": 0.668461,
+        "dev9_q": 0.15,
+        "esc_rate": 0.1081,
+        "mean_e2e_ms": 0.3652,
+        "speedup_vs_unix": 6.98
+      },
+      {
+        "macro_auc": 0.825355,
+        "dedup_macro_auc": 0.825739,
+        "pooled_auc": 0.814406,
+        "per_proj_auc": {
+          "cassandra": 0.817346,
+          "groovy": 0.783102,
+          "kafka": 0.86947,
+          "zookeeper": 0.831502
+        },
+        "acc": 0.737524,
+        "brier": 0.173388,
+        "ds": 78.207,
+        "recall_at_20pct_lald": 0.668461,
+        "dev9_q": 0.3,
+        "esc_rate": 0.2071,
+        "mean_e2e_ms": 0.6178,
+        "speedup_vs_unix": 4.13
+      },
+      {
+        "macro_auc": 0.824445,
+        "dedup_macro_auc": 0.824827,
+        "pooled_auc": 0.814362,
+        "per_proj_auc": {
+          "cassandra": 0.817117,
+          "groovy": 0.782338,
+          "kafka": 0.86987,
+          "zookeeper": 0.828456
+        },
+        "acc": 0.737524,
+        "brier": 0.173366,
+        "ds": 78.208,
+        "recall_at_20pct_lald": 0.667646,
+        "dev9_q": 0.5,
+        "esc_rate": 0.3985,
+        "mean_e2e_ms": 1.106,
+        "speedup_vs_unix": 2.31
+      },
+      {
+        "macro_auc": 0.823404,
+        "dedup_macro_auc": 0.823771,
+        "pooled_auc": 0.814734,
+        "per_proj_auc": {
+          "cassandra": 0.816559,
+          "groovy": 0.780988,
+          "kafka": 0.870726,
+          "zookeeper": 0.825343
+        },
+        "acc": 0.737524,
+        "brier": 0.172346,
+        "ds": 78.259,
+        "recall_at_20pct_lald": 0.665688,
+        "dev9_q": 1.0,
+        "esc_rate": 1.0,
+        "mean_e2e_ms": 2.6403,
+        "speedup_vs_unix": 0.97
+      }
+    ],
+    "Small_51.6KB_to_UniXcoder_platt__handoff_w100": [
+      {
+        "macro_auc": 0.82658,
+        "dedup_macro_auc": 0.826967,
+        "pooled_auc": 0.814622,
+        "per_proj_auc": {
+          "cassandra": 0.817364,
+          "groovy": 0.783825,
+          "kafka": 0.870364,
+          "zookeeper": 0.834765
+        },
+        "acc": 0.747823,
+        "brier": 0.171905,
+        "ds": 78.796,
+        "recall_at_20pct_lald": 0.668461,
+        "dev9_q": 0.0,
+        "esc_rate": 0.0,
+        "mean_e2e_ms": 0.0895,
+        "speedup_vs_unix": 28.5
+      },
+      {
+        "macro_auc": 0.823087,
+        "dedup_macro_auc": 0.823466,
+        "pooled_auc": 0.813242,
+        "per_proj_auc": {
+          "cassandra": 0.817085,
+          "groovy": 0.781067,
+          "kafka": 0.868426,
+          "zookeeper": 0.825772
+        },
+        "acc": 0.728233,
+        "brier": 0.175548,
+        "ds": 77.634,
+        "recall_at_20pct_lald": 0.666667,
+        "dev9_q": 0.15,
+        "esc_rate": 0.1081,
+        "mean_e2e_ms": 0.3652,
+        "speedup_vs_unix": 6.98
+      },
+      {
+        "macro_auc": 0.820853,
+        "dedup_macro_auc": 0.821227,
+        "pooled_auc": 0.812278,
+        "per_proj_auc": {
+          "cassandra": 0.816312,
+          "groovy": 0.779316,
+          "kafka": 0.86608,
+          "zookeeper": 0.821704
+        },
+        "acc": 0.72319,
+        "brier": 0.177467,
+        "ds": 77.286,
+        "recall_at_20pct_lald": 0.666177,
+        "dev9_q": 0.3,
+        "esc_rate": 0.2071,
+        "mean_e2e_ms": 0.6178,
+        "speedup_vs_unix": 4.13
+      },
+      {
+        "macro_auc": 0.813227,
+        "dedup_macro_auc": 0.813584,
+        "pooled_auc": 0.809369,
+        "per_proj_auc": {
+          "cassandra": 0.814064,
+          "groovy": 0.773983,
+          "kafka": 0.860948,
+          "zookeeper": 0.803915
+        },
+        "acc": 0.71958,
+        "brier": 0.178484,
+        "ds": 77.055,
+        "recall_at_20pct_lald": 0.664709,
+        "dev9_q": 0.5,
+        "esc_rate": 0.3985,
+        "mean_e2e_ms": 1.106,
+        "speedup_vs_unix": 2.31
+      },
+      {
+        "macro_auc": 0.794485,
+        "dedup_macro_auc": 0.794667,
+        "pooled_auc": 0.796798,
+        "per_proj_auc": {
+          "cassandra": 0.799453,
+          "groovy": 0.752218,
+          "kafka": 0.853936,
+          "zookeeper": 0.772335
+        },
+        "acc": 0.718996,
+        "brier": 0.179107,
+        "ds": 76.994,
+        "recall_at_20pct_lald": 0.656388,
+        "dev9_q": 1.0,
+        "esc_rate": 1.0,
+        "mean_e2e_ms": 2.6403,
+        "speedup_vs_unix": 0.97
+      }
+    ],
+    "Nano_7.6KB_to_UniXcoder_raw__fuse_w20": [
+      {
+        "macro_auc": 0.826268,
+        "dedup_macro_auc": 0.826649,
+        "pooled_auc": 0.814513,
+        "per_proj_auc": {
+          "cassandra": 0.817344,
+          "groovy": 0.784483,
+          "kafka": 0.870277,
+          "zookeeper": 0.83297
+        },
+        "acc": 0.742514,
+        "brier": 0.173491,
+        "ds": 78.451,
+        "recall_at_20pct_lald": 0.668625,
+        "dev9_q": 0.0,
+        "esc_rate": 0.0,
+        "mean_e2e_ms": 0.086,
+        "speedup_vs_unix": 29.66
+      },
+      {
+        "macro_auc": 0.825294,
+        "dedup_macro_auc": 0.825672,
+        "pooled_auc": 0.814209,
+        "per_proj_auc": {
+          "cassandra": 0.817061,
+          "groovy": 0.784234,
+          "kafka": 0.867509,
+          "zookeeper": 0.832371
+        },
+        "acc": 0.742886,
+        "brier": 0.17325,
+        "ds": 78.482,
+        "recall_at_20pct_lald": 0.668788,
+        "dev9_q": 0.15,
+        "esc_rate": 0.106,
+        "mean_e2e_ms": 0.3563,
+        "speedup_vs_unix": 7.16
+      },
+      {
+        "macro_auc": 0.82407,
+        "dedup_macro_auc": 0.824445,
+        "pooled_auc": 0.814218,
+        "per_proj_auc": {
+          "cassandra": 0.817119,
+          "groovy": 0.78309,
+          "kafka": 0.869403,
+          "zookeeper": 0.826668
+        },
+        "acc": 0.742886,
+        "brier": 0.17232,
+        "ds": 78.528,
+        "recall_at_20pct_lald": 0.668625,
+        "dev9_q": 0.3,
+        "esc_rate": 0.287,
+        "mean_e2e_ms": 0.818,
+        "speedup_vs_unix": 3.12
+      },
+      {
+        "macro_auc": 0.823449,
+        "dedup_macro_auc": 0.823822,
+        "pooled_auc": 0.814407,
+        "per_proj_auc": {
+          "cassandra": 0.817008,
+          "groovy": 0.782882,
+          "kafka": 0.869603,
+          "zookeeper": 0.824304
+        },
+        "acc": 0.742886,
+        "brier": 0.172598,
+        "ds": 78.514,
+        "recall_at_20pct_lald": 0.668461,
+        "dev9_q": 0.5,
+        "esc_rate": 0.4571,
+        "mean_e2e_ms": 1.2518,
+        "speedup_vs_unix": 2.04
+      },
+      {
+        "macro_auc": 0.823319,
+        "dedup_macro_auc": 0.823681,
+        "pooled_auc": 0.815021,
+        "per_proj_auc": {
+          "cassandra": 0.817302,
+          "groovy": 0.782714,
+          "kafka": 0.870499,
+          "zookeeper": 0.822762
+        },
+        "acc": 0.742886,
+        "brier": 0.172808,
+        "ds": 78.504,
+        "recall_at_20pct_lald": 0.669114,
+        "dev9_q": 1.0,
+        "esc_rate": 1.0,
+        "mean_e2e_ms": 2.6368,
+        "speedup_vs_unix": 0.97
+      }
+    ],
+    "Nano_7.6KB_to_UniXcoder_raw__fuse_w35": [
+      {
+        "macro_auc": 0.826268,
+        "dedup_macro_auc": 0.826649,
+        "pooled_auc": 0.814513,
+        "per_proj_auc": {
+          "cassandra": 0.817344,
+          "groovy": 0.784483,
+          "kafka": 0.870277,
+          "zookeeper": 0.83297
+        },
+        "acc": 0.742514,
+        "brier": 0.173491,
+        "ds": 78.451,
+        "recall_at_20pct_lald": 0.668625,
+        "dev9_q": 0.0,
+        "esc_rate": 0.0,
+        "mean_e2e_ms": 0.086,
+        "speedup_vs_unix": 29.66
+      },
+      {
+        "macro_auc": 0.823679,
+        "dedup_macro_auc": 0.824053,
+        "pooled_auc": 0.813714,
+        "per_proj_auc": {
+          "cassandra": 0.816721,
+          "groovy": 0.783963,
+          "kafka": 0.86513,
+          "zookeeper": 0.828902
+        },
+        "acc": 0.742674,
+        "brier": 0.173212,
+        "ds": 78.473,
+        "recall_at_20pct_lald": 0.667972,
+        "dev9_q": 0.15,
+        "esc_rate": 0.106,
+        "mean_e2e_ms": 0.3563,
+        "speedup_vs_unix": 7.16
+      },
+      {
+        "macro_auc": 0.822483,
+        "dedup_macro_auc": 0.822855,
+        "pooled_auc": 0.813599,
+        "per_proj_auc": {
+          "cassandra": 0.816805,
+          "groovy": 0.781614,
+          "kafka": 0.868516,
+          "zookeeper": 0.822999
+        },
+        "acc": 0.743205,
+        "brier": 0.171852,
+        "ds": 78.568,
+        "recall_at_20pct_lald": 0.668788,
+        "dev9_q": 0.3,
+        "esc_rate": 0.287,
+        "mean_e2e_ms": 0.818,
+        "speedup_vs_unix": 3.12
+      },
+      {
+        "macro_auc": 0.820877,
+        "dedup_macro_auc": 0.821244,
+        "pooled_auc": 0.813412,
+        "per_proj_auc": {
+          "cassandra": 0.816121,
+          "groovy": 0.780494,
+          "kafka": 0.868481,
+          "zookeeper": 0.818411
+        },
+        "acc": 0.743205,
+        "brier": 0.172463,
+        "ds": 78.537,
+        "recall_at_20pct_lald": 0.668951,
+        "dev9_q": 0.5,
+        "esc_rate": 0.4571,
+        "mean_e2e_ms": 1.2518,
+        "speedup_vs_unix": 2.04
+      },
+      {
+        "macro_auc": 0.819884,
+        "dedup_macro_auc": 0.820233,
+        "pooled_auc": 0.813612,
+        "per_proj_auc": {
+          "cassandra": 0.815853,
+          "groovy": 0.779435,
+          "kafka": 0.86905,
+          "zookeeper": 0.815198
+        },
+        "acc": 0.743205,
+        "brier": 0.172974,
+        "ds": 78.512,
+        "recall_at_20pct_lald": 0.669604,
+        "dev9_q": 1.0,
+        "esc_rate": 1.0,
+        "mean_e2e_ms": 2.6368,
+        "speedup_vs_unix": 0.97
+      }
+    ],
+    "Nano_7.6KB_to_UniXcoder_raw__handoff_w100": [
+      {
+        "macro_auc": 0.826268,
+        "dedup_macro_auc": 0.826649,
+        "pooled_auc": 0.814513,
+        "per_proj_auc": {
+          "cassandra": 0.817344,
+          "groovy": 0.784483,
+          "kafka": 0.870277,
+          "zookeeper": 0.83297
+        },
+        "acc": 0.742514,
+        "brier": 0.173491,
+        "ds": 78.451,
+        "recall_at_20pct_lald": 0.668625,
+        "dev9_q": 0.0,
+        "esc_rate": 0.0,
+        "mean_e2e_ms": 0.086,
+        "speedup_vs_unix": 29.66
+      },
+      {
+        "macro_auc": 0.817806,
+        "dedup_macro_auc": 0.818167,
+        "pooled_auc": 0.810634,
+        "per_proj_auc": {
+          "cassandra": 0.81492,
+          "groovy": 0.780264,
+          "kafka": 0.859935,
+          "zookeeper": 0.816107
+        },
+        "acc": 0.742514,
+        "brier": 0.174451,
+        "ds": 78.403,
+        "recall_at_20pct_lald": 0.663403,
+        "dev9_q": 0.15,
+        "esc_rate": 0.106,
+        "mean_e2e_ms": 0.3563,
+        "speedup_vs_unix": 7.16
+      },
+      {
+        "macro_auc": 0.810898,
+        "dedup_macro_auc": 0.811247,
+        "pooled_auc": 0.805324,
+        "per_proj_auc": {
+          "cassandra": 0.811539,
+          "groovy": 0.764299,
+          "kafka": 0.862242,
+          "zookeeper": 0.805513
+        },
+        "acc": 0.743629,
+        "brier": 0.173874,
+        "ds": 78.488,
+        "recall_at_20pct_lald": 0.658019,
+        "dev9_q": 0.3,
+        "esc_rate": 0.287,
+        "mean_e2e_ms": 0.818,
+        "speedup_vs_unix": 3.12
+      },
+      {
+        "macro_auc": 0.799571,
+        "dedup_macro_auc": 0.799895,
+        "pooled_auc": 0.797918,
+        "per_proj_auc": {
+          "cassandra": 0.801747,
+          "groovy": 0.750783,
+          "kafka": 0.860847,
+          "zookeeper": 0.784907
+        },
+        "acc": 0.742037,
+        "brier": 0.177177,
+        "ds": 78.243,
+        "recall_at_20pct_lald": 0.652309,
+        "dev9_q": 0.5,
+        "esc_rate": 0.4571,
+        "mean_e2e_ms": 1.2518,
+        "speedup_vs_unix": 2.04
+      },
+      {
+        "macro_auc": 0.794485,
+        "dedup_macro_auc": 0.794667,
+        "pooled_auc": 0.796798,
+        "per_proj_auc": {
+          "cassandra": 0.799453,
+          "groovy": 0.752218,
+          "kafka": 0.853936,
+          "zookeeper": 0.772335
+        },
+        "acc": 0.741293,
+        "brier": 0.180397,
+        "ds": 78.045,
+        "recall_at_20pct_lald": 0.646598,
+        "dev9_q": 1.0,
+        "esc_rate": 1.0,
+        "mean_e2e_ms": 2.6368,
+        "speedup_vs_unix": 0.97
+      }
+    ],
+    "Nano_7.6KB_to_UniXcoder_platt__fuse_w20": [
+      {
+        "macro_auc": 0.826268,
+        "dedup_macro_auc": 0.826649,
+        "pooled_auc": 0.814513,
+        "per_proj_auc": {
+          "cassandra": 0.817344,
+          "groovy": 0.784483,
+          "kafka": 0.870277,
+          "zookeeper": 0.83297
+        },
+        "acc": 0.742514,
+        "brier": 0.173491,
+        "ds": 78.451,
+        "recall_at_20pct_lald": 0.668625,
+        "dev9_q": 0.0,
+        "esc_rate": 0.0,
+        "mean_e2e_ms": 0.086,
+        "speedup_vs_unix": 29.66
+      },
+      {
+        "macro_auc": 0.825868,
+        "dedup_macro_auc": 0.826247,
+        "pooled_auc": 0.814511,
+        "per_proj_auc": {
+          "cassandra": 0.817348,
+          "groovy": 0.784354,
+          "kafka": 0.869824,
+          "zookeeper": 0.831945
+        },
+        "acc": 0.741824,
+        "brier": 0.173986,
+        "ds": 78.392,
+        "recall_at_20pct_lald": 0.668461,
+        "dev9_q": 0.15,
+        "esc_rate": 0.106,
+        "mean_e2e_ms": 0.3563,
+        "speedup_vs_unix": 7.16
+      },
+      {
+        "macro_auc": 0.824837,
+        "dedup_macro_auc": 0.825213,
+        "pooled_auc": 0.814468,
+        "per_proj_auc": {
+          "cassandra": 0.817275,
+          "groovy": 0.783813,
+          "kafka": 0.869694,
+          "zookeeper": 0.828566
+        },
+        "acc": 0.741824,
+        "brier": 0.174256,
+        "ds": 78.378,
+        "recall_at_20pct_lald": 0.668135,
+        "dev9_q": 0.3,
+        "esc_rate": 0.287,
+        "mean_e2e_ms": 0.818,
+        "speedup_vs_unix": 3.12
+      },
+      {
+        "macro_auc": 0.824578,
+        "dedup_macro_auc": 0.824953,
+        "pooled_auc": 0.814677,
+        "per_proj_auc": {
+          "cassandra": 0.817299,
+          "groovy": 0.783777,
+          "kafka": 0.869935,
+          "zookeeper": 0.8273
+        },
+        "acc": 0.741824,
+        "brier": 0.17403,
+        "ds": 78.39,
+        "recall_at_20pct_lald": 0.666993,
+        "dev9_q": 0.5,
+        "esc_rate": 0.4571,
+        "mean_e2e_ms": 1.2518,
+        "speedup_vs_unix": 2.04
+      },
+      {
+        "macro_auc": 0.824756,
+        "dedup_macro_auc": 0.825115,
+        "pooled_auc": 0.815524,
+        "per_proj_auc": {
+          "cassandra": 0.817788,
+          "groovy": 0.783959,
+          "kafka": 0.870672,
+          "zookeeper": 0.826605
+        },
+        "acc": 0.741824,
+        "brier": 0.173587,
+        "ds": 78.412,
+        "recall_at_20pct_lald": 0.666177,
+        "dev9_q": 1.0,
+        "esc_rate": 1.0,
+        "mean_e2e_ms": 2.6368,
+        "speedup_vs_unix": 0.97
+      }
+    ],
+    "Nano_7.6KB_to_UniXcoder_platt__fuse_w35": [
+      {
+        "macro_auc": 0.826268,
+        "dedup_macro_auc": 0.826649,
+        "pooled_auc": 0.814513,
+        "per_proj_auc": {
+          "cassandra": 0.817344,
+          "groovy": 0.784483,
+          "kafka": 0.870277,
+          "zookeeper": 0.83297
+        },
+        "acc": 0.742514,
+        "brier": 0.173491,
+        "ds": 78.451,
+        "recall_at_20pct_lald": 0.668625,
+        "dev9_q": 0.0,
+        "esc_rate": 0.0,
+        "mean_e2e_ms": 0.086,
+        "speedup_vs_unix": 29.66
+      },
+      {
+        "macro_auc": 0.825532,
+        "dedup_macro_auc": 0.82591,
+        "pooled_auc": 0.814445,
+        "per_proj_auc": {
+          "cassandra": 0.817336,
+          "groovy": 0.784234,
+          "kafka": 0.869697,
+          "zookeeper": 0.83086
+        },
+        "acc": 0.737736,
+        "brier": 0.174418,
+        "ds": 78.166,
+        "recall_at_20pct_lald": 0.668135,
+        "dev9_q": 0.15,
+        "esc_rate": 0.106,
+        "mean_e2e_ms": 0.3563,
+        "speedup_vs_unix": 7.16
+      },
+      {
+        "macro_auc": 0.823979,
+        "dedup_macro_auc": 0.824354,
+        "pooled_auc": 0.814187,
+        "per_proj_auc": {
+          "cassandra": 0.817133,
+          "groovy": 0.782965,
+          "kafka": 0.869105,
+          "zookeeper": 0.826714
+        },
+        "acc": 0.737683,
+        "brier": 0.174948,
+        "ds": 78.137,
+        "recall_at_20pct_lald": 0.668135,
+        "dev9_q": 0.3,
+        "esc_rate": 0.287,
+        "mean_e2e_ms": 0.818,
+        "speedup_vs_unix": 3.12
+      },
+      {
+        "macro_auc": 0.823344,
+        "dedup_macro_auc": 0.823717,
+        "pooled_auc": 0.814361,
+        "per_proj_auc": {
+          "cassandra": 0.817031,
+          "groovy": 0.782663,
+          "kafka": 0.869379,
+          "zookeeper": 0.824304
+        },
+        "acc": 0.737683,
+        "brier": 0.174592,
+        "ds": 78.155,
+        "recall_at_20pct_lald": 0.66683,
+        "dev9_q": 0.5,
+        "esc_rate": 0.4571,
+        "mean_e2e_ms": 1.2518,
+        "speedup_vs_unix": 2.04
+      },
+      {
+        "macro_auc": 0.822835,
+        "dedup_macro_auc": 0.823172,
+        "pooled_auc": 0.814962,
+        "per_proj_auc": {
+          "cassandra": 0.816919,
+          "groovy": 0.781882,
+          "kafka": 0.870197,
+          "zookeeper": 0.822343
+        },
+        "acc": 0.737683,
+        "brier": 0.173997,
+        "ds": 78.184,
+        "recall_at_20pct_lald": 0.665688,
+        "dev9_q": 1.0,
+        "esc_rate": 1.0,
+        "mean_e2e_ms": 2.6368,
+        "speedup_vs_unix": 0.97
+      }
+    ],
+    "Nano_7.6KB_to_UniXcoder_platt__handoff_w100": [
+      {
+        "macro_auc": 0.826268,
+        "dedup_macro_auc": 0.826649,
+        "pooled_auc": 0.814513,
+        "per_proj_auc": {
+          "cassandra": 0.817344,
+          "groovy": 0.784483,
+          "kafka": 0.870277,
+          "zookeeper": 0.83297
+        },
+        "acc": 0.742514,
+        "brier": 0.173491,
+        "ds": 78.451,
+        "recall_at_20pct_lald": 0.668625,
+        "dev9_q": 0.0,
+        "esc_rate": 0.0,
+        "mean_e2e_ms": 0.086,
+        "speedup_vs_unix": 29.66
+      },
+      {
+        "macro_auc": 0.821967,
+        "dedup_macro_auc": 0.822338,
+        "pooled_auc": 0.812753,
+        "per_proj_auc": {
+          "cassandra": 0.816365,
+          "groovy": 0.781759,
+          "kafka": 0.865827,
+          "zookeeper": 0.823918
+        },
+        "acc": 0.727596,
+        "brier": 0.176886,
+        "ds": 77.535,
+        "recall_at_20pct_lald": 0.665851,
+        "dev9_q": 0.15,
+        "esc_rate": 0.106,
+        "mean_e2e_ms": 0.3563,
+        "speedup_vs_unix": 7.16
+      },
+      {
+        "macro_auc": 0.816364,
+        "dedup_macro_auc": 0.816721,
+        "pooled_auc": 0.81084,
+        "per_proj_auc": {
+          "cassandra": 0.8155,
+          "groovy": 0.776551,
+          "kafka": 0.863237,
+          "zookeeper": 0.810167
+        },
+        "acc": 0.719526,
+        "brier": 0.179111,
+        "ds": 77.021,
+        "recall_at_20pct_lald": 0.665688,
+        "dev9_q": 0.3,
+        "esc_rate": 0.287,
+        "mean_e2e_ms": 0.818,
+        "speedup_vs_unix": 3.12
+      },
+      {
+        "macro_auc": 0.810432,
+        "dedup_macro_auc": 0.810775,
+        "pooled_auc": 0.808514,
+        "per_proj_auc": {
+          "cassandra": 0.813273,
+          "groovy": 0.771795,
+          "kafka": 0.860473,
+          "zookeeper": 0.796187
+        },
+        "acc": 0.719208,
+        "brier": 0.178578,
+        "ds": 77.032,
+        "recall_at_20pct_lald": 0.664872,
+        "dev9_q": 0.5,
+        "esc_rate": 0.4571,
+        "mean_e2e_ms": 1.2518,
+        "speedup_vs_unix": 2.04
+      },
+      {
+        "macro_auc": 0.794485,
+        "dedup_macro_auc": 0.794667,
+        "pooled_auc": 0.796798,
+        "per_proj_auc": {
+          "cassandra": 0.799453,
+          "groovy": 0.752218,
+          "kafka": 0.853936,
+          "zookeeper": 0.772335
+        },
+        "acc": 0.718996,
+        "brier": 0.179107,
+        "ds": 76.994,
+        "recall_at_20pct_lald": 0.656388,
+        "dev9_q": 1.0,
+        "esc_rate": 1.0,
+        "mean_e2e_ms": 2.6368,
+        "speedup_vs_unix": 0.97
+      }
+    ]
+  },
+  "bootstrap_cis": {
+    "Small_to_UnixRaw_fuse_w20_q30_vs_Small52KB": {
+      "delta_macro_auc": {
+        "mean": -0.001166,
+        "ci95": [
+          -0.001889,
+          -0.000476
+        ],
+        "win_frac": 0.002
+      },
+      "delta_pooled_auc": {
+        "mean": -0.000182,
+        "ci95": [
+          -0.000464,
+          0.000107
+        ],
+        "win_frac": 0.113
+      },
+      "delta_ds": {
+        "mean": -0.154,
+        "ci95": [
+          -0.243,
+          -0.065
+        ],
+        "win_frac": 0.001
+      },
+      "delta_recall20": {
+        "mean": 0.00026,
+        "ci95": [
+          -0.001792,
+          0.002082
+        ],
+        "win_frac": 0.593
+      }
+    },
+    "Small_to_UnixRaw_fuse_w20_q30_vs_UnixRaw": {
+      "delta_macro_auc": {
+        "mean": 0.03096,
+        "ci95": [
+          0.026175,
+          0.036287
+        ],
+        "win_frac": 1.0
+      },
+      "delta_pooled_auc": {
+        "mean": 0.0177,
+        "ci95": [
+          0.014525,
+          0.020762
+        ],
+        "win_frac": 1.0
+      },
+      "delta_ds": {
+        "mean": 0.602,
+        "ci95": [
+          0.415,
+          0.797
+        ],
+        "win_frac": 1.0
+      },
+      "delta_recall20": {
+        "mean": 0.022712,
+        "ci95": [
+          0.016544,
+          0.029122
+        ],
+        "win_frac": 1.0
+      }
+    },
+    "Small_to_UnixRaw_fuse_w20_q100_vs_Small52KB": {
+      "delta_macro_auc": {
+        "mean": -0.002563,
+        "ci95": [
+          -0.003836,
+          -0.001332
+        ],
+        "win_frac": 0.0
+      },
+      "delta_pooled_auc": {
+        "mean": 0.000215,
+        "ci95": [
+          -0.000544,
+          0.000992
+        ],
+        "win_frac": 0.693
+      },
+      "delta_ds": {
+        "mean": -0.168,
+        "ci95": [
+          -0.258,
+          -0.077
+        ],
+        "win_frac": 0.0
+      },
+      "delta_recall20": {
+        "mean": 0.001698,
+        "ci95": [
+          -0.000963,
+          0.004118
+        ],
+        "win_frac": 0.895
+      }
+    },
+    "Small_to_UnixRaw_fuse_w20_q100_vs_UnixRaw": {
+      "delta_macro_auc": {
+        "mean": 0.029563,
+        "ci95": [
+          0.025467,
+          0.034073
+        ],
+        "win_frac": 1.0
+      },
+      "delta_pooled_auc": {
+        "mean": 0.018097,
+        "ci95": [
+          0.01552,
+          0.020429
+        ],
+        "win_frac": 1.0
+      },
+      "delta_ds": {
+        "mean": 0.588,
+        "ci95": [
+          0.404,
+          0.777
+        ],
+        "win_frac": 1.0
+      },
+      "delta_recall20": {
+        "mean": 0.02415,
+        "ci95": [
+          0.018086,
+          0.030417
+        ],
+        "win_frac": 1.0
+      }
+    },
+    "Small_to_UnixRaw_handoff_w100_q30_vs_Small52KB": {
+      "delta_macro_auc": {
+        "mean": -0.010534,
+        "ci95": [
+          -0.013739,
+          -0.007447
+        ],
+        "win_frac": 0.0
+      },
+      "delta_pooled_auc": {
+        "mean": -0.005363,
+        "ci95": [
+          -0.006916,
+          -0.003927
+        ],
+        "win_frac": 0.0
+      },
+      "delta_ds": {
+        "mean": -0.329,
+        "ci95": [
+          -0.528,
+          -0.131
+        ],
+        "win_frac": 0.0
+      },
+      "delta_recall20": {
+        "mean": -0.008206,
+        "ci95": [
+          -0.012458,
+          -0.004126
+        ],
+        "win_frac": 0.0
+      }
+    },
+    "Small_to_UnixRaw_handoff_w100_q30_vs_UnixRaw": {
+      "delta_macro_auc": {
+        "mean": 0.021592,
+        "ci95": [
+          0.017358,
+          0.026082
+        ],
+        "win_frac": 1.0
+      },
+      "delta_pooled_auc": {
+        "mean": 0.012519,
+        "ci95": [
+          0.009643,
+          0.015464
+        ],
+        "win_frac": 1.0
+      },
+      "delta_ds": {
+        "mean": 0.427,
+        "ci95": [
+          0.338,
+          0.527
+        ],
+        "win_frac": 1.0
+      },
+      "delta_recall20": {
+        "mean": 0.014246,
+        "ci95": [
+          0.008811,
+          0.019752
+        ],
+        "win_frac": 1.0
+      }
+    },
+    "Small_to_UnixRaw_handoff_w100_q100_vs_Small52KB": {
+      "delta_macro_auc": {
+        "mean": -0.032126,
+        "ci95": [
+          -0.037751,
+          -0.02696
+        ],
+        "win_frac": 0.0
+      },
+      "delta_pooled_auc": {
+        "mean": -0.017882,
+        "ci95": [
+          -0.020957,
+          -0.014663
+        ],
+        "win_frac": 0.0
+      },
+      "delta_ds": {
+        "mean": -0.756,
+        "ci95": [
+          -0.972,
+          -0.537
+        ],
+        "win_frac": 0.0
+      },
+      "delta_recall20": {
+        "mean": -0.022452,
+        "ci95": [
+          -0.029137,
+          -0.016021
+        ],
+        "win_frac": 0.0
+      }
+    },
+    "Small_to_UnixRaw_handoff_w100_q100_vs_UnixRaw": {
+      "delta_macro_auc": {
+        "mean": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "win_frac": 0.0
+      },
+      "delta_pooled_auc": {
+        "mean": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "win_frac": 0.0
+      },
+      "delta_ds": {
+        "mean": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "win_frac": 0.0
+      },
+      "delta_recall20": {
+        "mean": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "win_frac": 0.0
+      }
+    }
+  }
+}
