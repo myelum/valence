@@ -184,8 +184,8 @@ impl HunkPhysics {
             &mut scratch.del_lhs,
             &mut scratch.atoms,
         );
-        for k in 0..6 {
-            self.cf_dq[k] += dq[k];
+        for (dst, &delta) in self.cf_dq.iter_mut().zip(&dq) {
+            *dst += delta;
         }
         let gdef = (dq[0] - 2 * dq[1]).max(0) as u64;
         self.cf_trop_sum = self.cf_trop_sum.saturating_add(gdef);
