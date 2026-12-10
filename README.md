@@ -79,40 +79,64 @@ All benchmark JSON artifacts live in [`benchmarks/`](benchmarks/) and can be aud
 
 ### 1. Unseen Java holdout (`ApacheJIT TEST4`, `N = 18,836` commits)
 
-Held-out projects never seen during training: `cassandra`, `groovy`, `kafka`, `zookeeper`. Sources: [`benchmarks/phase2b_test4_cascade_results.json`](benchmarks/phase2b_test4_cascade_results.json) and [`benchmarks/phase3a_kamei14_results.json`](benchmarks/phase3a_kamei14_results.json).
+Held-out projects never seen during training: `cassandra`, `groovy`, `kafka`, `zookeeper`. `ModernBERT-base` (149M params, `max_len=2048`, FlexAttention + `torch.compile`) was fine-tuned for 3 full epochs on all `81,491` `DEV9*` commits (`193.7 min`, `10.65 GB` peak VRAM on L4 GPU). Sources: [`benchmarks/phase2b_test4_cascade_results.json`](benchmarks/phase2b_test4_cascade_results.json), [`benchmarks/phase3a_kamei14_results.json`](benchmarks/phase3a_kamei14_results.json), and [`benchmarks/phase3b_modernbert_2048_3ep_results.json`](benchmarks/phase3b_modernbert_2048_3ep_results.json).
 
 | Model | Inputs | Footprint | Latency / commit | Macro AUC | Pooled AUC | Macro AP | Brier | R@20% LOC |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **VALENCE Small (Rust `VALENCE1`)** | Diff only | **51.6 KiB** | **0.090 ms** CPU (`2.4 us` infer) | **0.8268** | **0.8150** | **0.7068** | **0.1710** | **0.6690** |
-| **VALENCE Nano (Rust `VALENCE1`)** | Diff only | **7.6 KiB** | **0.086 ms** CPU (`0.64 us` infer) | **0.8264** | 0.8147 | 0.7058 | 0.1735 | 0.6686 |
+| **VALENCE Nano (Rust `VALENCE1`)** | Diff only | **7.6 KiB** | **0.086 ms** CPU (`0.64 us` infer) | **0.8264** | **0.8147** | **0.7058** | **0.1735** | **0.6686** |
+| `ModernBERT-base 149M` + `Kamei-14` | Diff (2048 tok) + Git history | ~300 MB bf16 | 12.80 ms L4 GPU (~143x slower) | 0.8145 | 0.7976 | 0.6945 | 0.1808 | 0.6557 |
+| `ModernBERT-base 149M` + Churn | Diff (2048 tok) + Churn | ~300 MB bf16 | 12.80 ms L4 GPU (~143x slower) | 0.8034 | 0.7883 | 0.6721 | 0.1760 | 0.6541 |
 | `UniXcoder-126M` (fine-tuned) | Diff text | ~500 MB | 2.55 ms L4 GPU (~28x slower) | 0.7945 | 0.7968 | 0.6536 | 0.1791 | 0.6564 |
 | `Kamei-14` MLP (14 process metrics) | Git history | Float | Python | 0.7941 | 0.7832 | 0.6717 | 0.1945 | 0.6512 |
 | `Kamei-14` LightGBM (14 process metrics) | Git history | Float | Python | 0.7925 | 0.7721 | 0.6737 | 0.1957 | 0.6508 |
 | `Kamei-14` Logistic Regression | Git history | Float | Python | 0.7904 | 0.7833 | 0.6563 | 0.1928 | 0.6474 |
 | `log1p(lines_added)` baseline | Diff size | 0 B | < 0.01 ms | 0.7853 | 0.7687 | 0.6462 | 0.2071 | 0.6399 |
+| `ModernBERT-base 149M` (pure, 2048 tok) | Diff text | ~300 MB bf16 | 12.80 ms L4 GPU (~143x slower) | 0.7804 | 0.7840 | 0.6330 | 0.1803 | 0.6530 |
 
 Key paired bootstrap deltas (`N = 18,836`):
-- `VALENCE Small` vs `Kamei-14 LightGBM`: **+0.0343 Macro AUC** `[+0.0279, +0.0407]` (**100.0%** win), using zero git history lookup.
+- `VALENCE Small` vs `ModernBERT-base` (pure): **+0.0464 Macro AUC** `[+0.0397, +0.0534]` (**100.0%** win; `+0.0167` R@20% LOC) at ~143x lower latency on CPU vs L4 GPU.
+- `VALENCE Small` vs `ModernBERT-base + Churn`: **+0.0233 Macro AUC** `[+0.0188, +0.0279]` (**100.0%** win).
+- `VALENCE Small` vs `ModernBERT-base + Kamei-14`: **+0.0122 Macro AUC** `[+0.0078, +0.0165]` (**100.0%** win), using zero git history lookup and zero GPU.
+- `VALENCE Small` vs `Kamei-14 LightGBM`: **+0.0343 Macro AUC** `[+0.0279, +0.0407]` (**100.0%** win).
 - `VALENCE Small` vs `Kamei-14 LR`: **+0.0366 Macro AUC** `[+0.0318, +0.0418]` (**100.0%** win).
 - `VALENCE Small` vs `UniXcoder-126M`: **+0.0324 Macro AUC** (`0.8268` vs `0.7945`) at ~28x lower latency on CPU vs L4 GPU.
+- Per-project TEST4 AUC: `VALENCE Small` beats `ModernBERT-base` pure and `+ Churn` on all 4 held-out repos (`cassandra` `0.8178`, `groovy` `0.7843`, `kafka` `0.8704`, `zookeeper` `0.8348`), and beats `ModernBERT + Kamei-14` on 3 of 4 while matching `zookeeper` (`0.8348` vs `0.8352`).
 
 ### 2. Zero-shot multi-language transfer (`N = 5,337` commits, zero retraining)
 
-Frozen Java-trained weights evaluated directly on 5 unseen languages (`clap` Rust, `pytest` Python, `caddy` Go, `vite` TypeScript, `libuv` C; 90-day right-censored SZZ). Source: [`benchmarks/phase3c_cpu_results.json`](benchmarks/phase3c_cpu_results.json).
+Frozen Java-trained weights evaluated directly on 5 unseen languages (`clap` Rust, `pytest` Python, `caddy` Go, `vite` TypeScript, `libuv` C; 90-day right-censored SZZ, mean diff `9.0 KiB`). Neither `VALENCE` nor `ModernBERT-base` was ever trained on these languages. Sources: [`benchmarks/phase3c_multilang_results.json`](benchmarks/phase3c_multilang_results.json) (full neural + CPU run) and [`benchmarks/phase3c_cpu_results.json`](benchmarks/phase3c_cpu_results.json) (CPU-only run).
 
 | Model | Macro AUC | Pooled AUC | Macro AP | Brier | R@20% LOC | Rust | Python | Go | TypeScript | C |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **VALENCE Small (51.6 KiB, 0.597 ms)** | **0.7199** | **0.7198** | 0.3803 | **0.1266** | **0.6340** | 0.7390 | 0.6648 | **0.7202** | 0.7141 | **0.7614** |
-| **VALENCE Nano (7.6 KiB, 0.582 ms)** | 0.7183 | 0.7185 | **0.3819** | 0.1270 | **0.6340** | 0.7367 | **0.6669** | 0.7160 | **0.7143** | 0.7576 |
-| `log1p(lines_added)` baseline | 0.7025 | 0.6971 | 0.3322 | 0.2503 | 0.6035 | **0.7431** | 0.6574 | 0.6762 | 0.6902 | 0.7457 |
+| **VALENCE Small (51.6 KiB, 0.594 ms CPU)** | **0.7199** | **0.7198** | 0.3803 | **0.1266** | **0.6340** | 0.7390 | 0.6648 | **0.7202** | 0.7141 | **0.7614** |
+| **VALENCE Nano (7.6 KiB, 0.583 ms CPU)** | 0.7183 | 0.7185 | **0.3819** | 0.1270 | **0.6340** | 0.7367 | **0.6669** | 0.7160 | **0.7143** | 0.7576 |
+| `ModernBERT-base 149M` + Churn (`22.56 ms` GPU) | 0.7055 | 0.7149 | 0.3279 | 0.2241 (`0.1327` raw) | 0.6176 (`0.6264` raw) | **0.7555** | 0.6365 | 0.6804 | 0.7110 | 0.7443 |
+| `log1p(lines_added)` baseline | 0.7025 | 0.6971 | 0.3322 | 0.2503 | 0.6035 | 0.7431 | 0.6574 | 0.6762 | 0.6902 | 0.7457 |
+| `ModernBERT-base 149M` pure (`22.56 ms` GPU) | 0.6907 | 0.6868 | 0.2841 | 0.1422 | 0.6187 | 0.7217 | 0.6397 | 0.6756 | 0.6833 | 0.7334 |
 | `Kamei-14 LR` (Java zero-shot) | 0.6850 | 0.6860 | 0.3169 | 0.1396 | 0.5970 | 0.6809 | 0.6265 | 0.6856 | 0.6986 | 0.7332 |
 | `Kamei-14 LightGBM` (Java zero-shot) | 0.6759 | 0.6944 | 0.3284 | 0.1330 | 0.6155 | 0.6242 | 0.6317 | 0.6915 | 0.7138 | 0.7184 |
 | `nf` (files changed) | 0.6195 | 0.6475 | 0.2737 | 0.2474 | 0.6013 | 0.5401 | 0.6273 | 0.6345 | 0.6593 | 0.6363 |
 
-Key paired bootstrap deltas (`N = 5,337`, 1,676 commits/s single-threaded CPU, mean diff `9.0 KiB`):
+Key paired bootstrap deltas (`N = 5,337`, 1,683 commits/s single-threaded CPU, `7.94 us` pure inference for Small / `2.26 us` for Nano):
+- `VALENCE Small` vs `ModernBERT-base + Churn`: **+0.0141 Macro AUC** `[+0.0028, +0.0249]` (**99.0%** win; `ModernBERT` win `1.0%`) at ~38x lower latency (`0.594 ms` CPU vs `22.56 ms` L4 GPU).
 - `VALENCE Small` vs `Kamei-14 LightGBM`: **+0.0440 Macro AUC** `[+0.0295, +0.0583]` (**100.0%** win).
 - `VALENCE Small` vs `Kamei-14 LR`: **+0.0351 Macro AUC** `[+0.0244, +0.0450]` (**100.0%** win).
 - `VALENCE Small` vs `log1p(lines_added)`: **+0.0175 Macro AUC** `[+0.0066, +0.0270]` (**100.0%** win; `+0.0265` R@20% LOC, `99.4%` win).
+- **Honest Rust (`clap`) caveat:** `ModernBERT-base + Churn` edges out `VALENCE Small` on Rust `clap` (`0.7555` vs `0.7390`, with `log1p(lines_added)` at `0.7431`), while `VALENCE Small`/`Nano` lead on the other 4 languages (`Python`, `Go`, `TypeScript`, `C`) and win overall Macro AUC, Pooled AUC, Macro AP, Brier, and R@20% LOC.
+- **Zero-shot vs in-repo `Kamei-14`:** Even when `Kamei-14` is trained in-repo on the chronological first 50% of each target repository, zero-shot `VALENCE Small` still beats it on the same second-half test split across all 5 languages (`Rust` `0.6994` vs `0.6479`, `Python` `0.7873` vs `0.6852`, `Go` `0.7046` vs `0.5871`, `TypeScript` `0.7165` vs `0.6900`, `C` `0.7801` vs `0.7419`).
+
+#### Neural cascade test & diff-risk architecture freeze
+
+To test whether escalating uncertain diffs from `VALENCE Small` to `ModernBERT-base 149M` justifies a GPU second stage, we evaluated `DEV9*`-fitted cascade fusion from `0%` to `100%` escalation:
+
+| Benchmark | `VALENCE Small` (CPU) | `Cascade 100%` (`VALENCE` + `ModernBERT` GPU) | Paired 95% CI (`Cascade 100% - VALENCE`) | Latency cost |
+| :--- | ---: | ---: | ---: | ---: |
+| `ApacheJIT TEST4` (`N = 18,836`) | `0.8268` Macro AUC (`0.1710` Brier) | `0.8265` Macro AUC (`0.1640` Brier, `0.6694` R@20%) | **`-0.0003`** `[-0.0015, +0.0008]` (noise) | `0.090 ms` -> `12.89 ms` (~144x slower) |
+| 5-Language Zero-Shot (`N = 5,337`) | `0.7199` Macro AUC (`0.1266` Brier) | `0.7202` Macro AUC (`0.1324` Brier, `0.6394` R@20%) | **`+0.0004`** `[-0.0022, +0.0033]` (`-0.69` DS) | `0.594 ms` -> `23.16 ms` (~39x slower) |
+
+- On `TEST4`, `20%` escalation is also statistically indistinguishable from zero (`+0.0003` Macro AUC, `[-0.0007, +0.0013]`), and even an offline GPU + git-history mega-stack (`ModernBERT + VALENCE-184 + Kamei-14`) only reaches `0.8278` Macro AUC (`0.8182` Pooled AUC, `0.7110` Macro AP) while degrading Brier (`0.1784`) and R@20% LOC (`0.6634`).
+- **Conclusion:** Adding a 149M-parameter, 2048-token GPU transformer adds zero statistically significant Macro AUC gain even at 100% escalation. **Diff-level defect risk is frozen at `VALENCE v1.0`** (`51.6 KiB` / `7.6 KiB`, pure-integer CPU).
 
 ### 3. Real Rust edit-time replay (`myelum` + `engram`)
 
@@ -158,7 +182,7 @@ nvcc -O3 -arch=sm_89 -std=c++17 cuda/valence_sm89.cu -o valence_sm89
 
 - **Statistical risk, not formal verification:** `valence` flags structurally risky diffs; it is not a compiler, linter, or proof checker. Treat it as an advisory/shadow signal or Stage-0 triage filter before deeper review.
 - **Upper LUT saturation on huge diffs:** The calibrated `LUT256` clamps `prob_bps` at `9320` on massive (>2,000 LOC) milestone commits. Use `logit_q16` when ranking commits inside the top tail.
-- **No free-form semantic understanding (yet):** Pure-integer structural and lexical features cannot detect subtle semantic contradictions when there is zero lexical or symbol overlap. Closing that gap under strict local latency budgets is the goal of **VALENCE v2** (Tier 0 CPU edge + Tier 1 warm RAM daemon + Tier 2 L2-cache-resident quantized cross-encoder).
+- **Diff-risk frozen at v1.0; semantic scope moves to v2:** Pure-integer structural and lexical features saturate diff-level defect risk (100% cascade fusion with `ModernBERT-base 149M` adds `-0.0003` Macro AUC on `TEST4` and `+0.0004` on 5 unseen languages), so diff-risk remains frozen at `VALENCE v1.0`. Detecting free-form semantic contradictions with zero lexical or symbol overlap under strict local latency budgets is the separate goal of **VALENCE v2** (compact semantic retrieval and reranking).
 
 ---
 
