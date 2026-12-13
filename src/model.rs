@@ -5,6 +5,7 @@
 
 use crate::codec::ValenceError;
 use crate::inference::{CalibLut256, FusionQ16, VocabI8};
+use crate::lang::FeatureSet;
 
 /// Hard structural bounds for fail-closed `VALENCE1` model validation.
 pub const MAX_FEATURES: usize = 1024;
@@ -17,6 +18,8 @@ pub const MAX_VOCAB_SLOTS: usize = 1_048_576;
 pub(crate) const FLAG_HAS_MLP: u32 = 1 << 0;
 pub(crate) const FLAG_HAS_ODT: u32 = 1 << 1;
 pub(crate) const FLAG_HAS_VOCAB: u32 = 1 << 2;
+/// `VALENCE1` header flag binding model weights to [`FeatureSet::V11`] polyglot extraction.
+pub const FLAG_FEATSET_V11: u32 = 1 << 3;
 
 /// Activation function supported by quantized integer MLP layers.
 #[repr(u8)]
@@ -301,6 +304,7 @@ impl OdtForestI8 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValenceModel {
     pub(crate) flags: u32,
+    pub(crate) feature_set: FeatureSet,
     pub(crate) n_features: u16,
     pub(crate) fusion: FusionQ16,
     pub(crate) mlp: Option<MlpI8>,
@@ -311,6 +315,19 @@ pub struct ValenceModel {
 
 impl ValenceModel {
     pub fn try_new(
+        n_features: u16,
+        fusion: FusionQ16,
+        mlp: Option<MlpI8>,
+        odt: Option<OdtForestI8>,
+        vocab: Option<VocabI8>,
+        calib: CalibLut256,
+    ) -> Result<Self, ValenceError> {
+        Self::try_new_with_featureset(FeatureSet::V10, n_features, fusion, mlp, odt, vocab, calib)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_new_with_featureset(
+        feature_set: FeatureSet,
         n_features: u16,
         fusion: FusionQ16,
         mlp: Option<MlpI8>,
@@ -345,8 +362,12 @@ impl ValenceModel {
         if vocab.is_some() {
             flags |= FLAG_HAS_VOCAB;
         }
+        if feature_set == FeatureSet::V11 {
+            flags |= FLAG_FEATSET_V11;
+        }
         Ok(Self {
             flags,
+            feature_set,
             n_features,
             fusion,
             mlp,
@@ -358,6 +379,9 @@ impl ValenceModel {
 
     pub const fn flags(&self) -> u32 {
         self.flags
+    }
+    pub const fn feature_set(&self) -> FeatureSet {
+        self.feature_set
     }
     pub const fn n_features(&self) -> u16 {
         self.n_features

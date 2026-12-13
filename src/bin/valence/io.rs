@@ -120,8 +120,28 @@ fn current_euid() -> Result<u32, String> {
 }
 
 #[cfg(unix)]
+fn userns_unmapped_root_uid() -> Option<u32> {
+    let uid_map = fs::read_to_string("/proc/self/uid_map").ok()?;
+    for line in uid_map.lines() {
+        let mut cols = line.split_whitespace();
+        let inside: u32 = cols.next()?.parse().ok()?;
+        let _outside: u32 = cols.next()?.parse().ok()?;
+        let count: u32 = cols.next()?.parse().ok()?;
+        if inside == 0 && count > 0 {
+            return None;
+        }
+    }
+    fs::read_to_string("/proc/sys/kernel/overflowuid")
+        .ok()?
+        .trim()
+        .parse::<u32>()
+        .ok()
+}
+
+#[cfg(unix)]
 fn verify_trusted_dir_chain(parent: &Path) -> Result<PathBuf, String> {
     let my_uid = current_euid()?;
+    let overflow_root = userns_unmapped_root_uid();
     let canon = fs::canonicalize(parent)
         .map_err(|e| format!("failed to resolve output dir `{}`: {e}", parent.display()))?;
     let meta = fs::metadata(&canon)
@@ -150,7 +170,8 @@ fn verify_trusted_dir_chain(parent: &Path) -> Result<PathBuf, String> {
         let amode = am.mode();
         let a_other_w = (amode & 0o022) != 0;
         let a_sticky = (amode & 0o1000) != 0;
-        if (am.uid() != 0 && am.uid() != my_uid) || (a_other_w && !a_sticky) {
+        let anc_owner_ok = am.uid() == 0 || am.uid() == my_uid || overflow_root == Some(am.uid());
+        if !anc_owner_ok || (a_other_w && !a_sticky) {
             return Err(format!(
                 "refusing atomic write beneath untrusted ancestor `{}`",
                 anc.display()
@@ -278,14 +299,15 @@ pub fn format_bps_decimal(bps: u16) -> String {
 pub fn format_risk_report_json(r: &RiskReport, threshold_bps: u16, elapsed_us: u128) -> String {
     format!(
         concat!(
-            "{{\"schema\":\"valence.risk.v1\",\"model\":\"{}\",\"band\":\"{}\",",
+            "{{\"schema\":\"valence.risk.v1\",\"model\":\"{}\",\"calib\":\"{}\",\"band\":\"{}\",",
             "\"prob\":{},\"prob_bps\":{},\"prob_q16\":{},",
             "\"warn_threshold\":{},\"warn_threshold_bps\":{},",
             "\"logit_q16\":{},\"mlp_q16\":{},\"odt_q16\":{},",
-            "\"recommend_escalate\":{},\"files\":{},\"hunks\":{},",
+            "\"tail_saturated\":{},\"recommend_escalate\":{},\"files\":{},\"hunks\":{},",
             "\"truncation_flags\":{},\"elapsed_us\":{}}}"
         ),
         r.profile.wire_name(),
+        r.calib_mode.as_str(),
         r.band.as_str(),
         format_bps_decimal(r.prob_bps),
         r.prob_bps,
@@ -295,6 +317,7 @@ pub fn format_risk_report_json(r: &RiskReport, threshold_bps: u16, elapsed_us: u
         r.logit_q16,
         r.mlp_q16,
         r.odt_q16,
+        r.tail_saturated,
         r.recommend_escalate,
         r.files_seen,
         r.hunks_seen,
@@ -359,8 +382,9 @@ pub fn load_diff_stream(path: &Path) -> Result<Vec<String>, String> {
 pub fn print_model_summary(m: &ValenceModel, n_bytes: usize) {
     let (f, cal) = (m.fusion(), m.calib());
     println!(
-        "format=VALENCE1 bytes={n_bytes} flags=0x{:08x} n_features={}",
+        "format=VALENCE1 bytes={n_bytes} flags=0x{:08x} featureset={} n_features={}",
         m.flags(),
+        m.feature_set().as_str(),
         m.n_features()
     );
     println!(

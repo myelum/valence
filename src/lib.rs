@@ -11,6 +11,7 @@ pub mod codec;
 pub mod extract;
 pub mod full184;
 pub mod inference;
+pub mod lang;
 pub mod math;
 pub mod model;
 pub mod s4_atoms;
@@ -26,20 +27,27 @@ use std::borrow::Cow;
 
 pub use atoms::{
     ATOM_FILE_BOUNDARY, ATOM_HUNK_BOUNDARY, AtomMeta, AtomPolarity, AtomToken, MAX_SEQ_TOKENS,
-    ident_to_atom, is_guard_word, keyword_atom, number_atom, op_atom, split_camel_lower, verb_atom,
+    ident_to_atom, ident_to_atom_for_lang, is_guard_word, keyword_atom, keyword_atom_for_lang,
+    number_atom, op_atom, split_camel_lower, verb_atom,
 };
 pub use codec::{VALENCE1_MAGIC, VALENCE1_VERSION, ValenceError, decode_model, encode_model};
 pub use extract::{
     MAX_DIFF_SCAN_BYTES, MAX_LINE_BYTES, MAX_PROD_FILES_TRACKED, MAX_TOTAL_SCAN_LINES,
     MAX_VALENCE_DIFF_LINES, ValenceExtraction, extract_valence_diff,
+    extract_valence_diff_with_featureset,
 };
-pub use full184::{Full184Extraction, VALENCE_FULL_DIM, extract_full184_diff};
+pub use full184::{
+    Full184Extraction, VALENCE_FULL_DIM, extract_full184_diff, extract_full184_diff_with_featureset,
+};
 pub use inference::{
-    ActMode, CalibLut256, FusionQ16, MAX_FEATURES, MAX_MLP_HIDDEN, MAX_MLP_LAYERS, MAX_ODT_DEPTH,
-    MAX_ODT_TREES, MAX_VOCAB_SLOTS, MlpI8, MlpLayerI8, OdtForestI8, OdtTreeI8, ValenceModel,
-    ValenceScore, VocabI8, eval_mlp_prestd, eval_odt_forest, eval_vocab_i8, isqrt_u128,
-    score_features_q10, score_prestd, standardize_q10_to_q8,
+    ActMode, CalibLut256, CalibMode, FusionQ16, MAX_FEATURES, MAX_MLP_HIDDEN, MAX_MLP_LAYERS,
+    MAX_ODT_DEPTH, MAX_ODT_TREES, MAX_VOCAB_SLOTS, MlpI8, MlpLayerI8, OdtForestI8, OdtTreeI8,
+    ValenceModel, ValenceScore, VocabI8, eval_mlp_prestd, eval_odt_forest, eval_vocab_i8,
+    isqrt_u128, score_features_q10, score_features_q10_with_calib, score_prestd,
+    score_prestd_with_calib, standardize_q10_to_q8,
 };
+pub use lang::{FeatureSet, FileInfo, LangId, classify_file};
+pub use model::FLAG_FEATSET_V11;
 pub use stats::{
     MAX_DISTINCT_KEYS, TRUNC_ATOM_SEQ, TRUNC_CHANGED_LINES, TRUNC_DIFF_BYTES, TRUNC_DISTINCT_KEYS,
     TRUNC_LINE_BYTES, TRUNC_PROD_FILES, TRUNC_TOTAL_LINES, VALENCE_ATOMC_DIM, VALENCE_BONDS_DIM,
@@ -47,7 +55,8 @@ pub use stats::{
     slog1p_u64_q10,
 };
 pub use weights::{
-    NANO_WEIGHTS_BYTES, NANO_WEIGHTS_SHA256, SMALL_WEIGHTS_BYTES, SMALL_WEIGHTS_SHA256,
+    NANO_V11_WEIGHTS_BYTES, NANO_V11_WEIGHTS_SHA256, NANO_WEIGHTS_BYTES, NANO_WEIGHTS_SHA256,
+    SMALL_V11_WEIGHTS_BYTES, SMALL_V11_WEIGHTS_SHA256, SMALL_WEIGHTS_BYTES, SMALL_WEIGHTS_SHA256,
     embedded_model, embedded_weight_bytes, expected_weight_sha256, sha256_hex,
 };
 
@@ -57,14 +66,18 @@ pub const MAX_GUARD_STDIN_BYTES: usize = 2 * 1024 * 1024;
 /// Default high-risk warning threshold in integer basis points (`6500` = `0.6500`).
 pub const DEFAULT_WARN_THRESHOLD_BPS: u16 = 6_500;
 
-/// Embedded VALENCE v1.0 weight profile.
+/// Embedded VALENCE v1.0 and v1.1 Polyglot weight profiles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ValenceProfile {
-    /// Frozen 51.6 KiB MLP + 512x6 ODT model (`small_52kb`).
+    /// Frozen v1.0 51.6 KiB MLP + 512x6 ODT model (`small_52kb`, `FeatureSet::V10`).
     #[default]
     Small,
-    /// Frozen 7.6 KiB MLP-only model (`nano_8kb`).
+    /// Frozen v1.0 7.6 KiB MLP-only model (`nano_8kb`, `FeatureSet::V10`).
     Nano,
+    /// Retrained v1.1 Polyglot 51.6 KiB MLP + 512x6 ODT model (`small_v11_52kb`, `FeatureSet::V11`).
+    SmallV11,
+    /// Retrained v1.1 Polyglot 7.6 KiB MLP-only model (`nano_v11_8kb`, `FeatureSet::V11`).
+    NanoV11,
 }
 
 impl ValenceProfile {
@@ -74,15 +87,19 @@ impl ValenceProfile {
         match self {
             Self::Small => "small_52kb",
             Self::Nano => "nano_8kb",
+            Self::SmallV11 => "small_v11_52kb",
+            Self::NanoV11 => "nano_v11_8kb",
         }
     }
 
-    /// Parses CLI `--model` flag (`small` or `nano`, plus canonical wire names).
+    /// Parses CLI `--model` flag (`small`, `nano`, `small-v11`, `nano-v11`, plus canonical wire names).
     #[must_use]
     pub fn parse_cli(raw: &str) -> Option<Self> {
         match raw {
             "small" | "small_52kb" => Some(Self::Small),
             "nano" | "nano_8kb" => Some(Self::Nano),
+            "small-v11" | "small_v11" | "small_v11_52kb" => Some(Self::SmallV11),
+            "nano-v11" | "nano_v11" | "nano_v11_8kb" => Some(Self::NanoV11),
             _ => None,
         }
     }
@@ -115,6 +132,7 @@ impl RiskBand {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RiskReport {
     pub profile: ValenceProfile,
+    pub calib_mode: CalibMode,
     pub logit_q16: i32,
     pub mlp_q16: i32,
     pub odt_q16: i32,
@@ -122,9 +140,19 @@ pub struct RiskReport {
     pub prob_bps: u16,
     pub band: RiskBand,
     pub recommend_escalate: bool,
+    pub tail_saturated: bool,
     pub truncation_flags: u32,
     pub files_seen: u32,
     pub hunks_seen: u32,
+}
+
+impl RiskReport {
+    /// Tie-free ranking key `(logit_q16, prob_q16)` preserving strict ordering on saturated tails.
+    #[inline]
+    #[must_use]
+    pub const fn ranking_key(&self) -> (i32, u16) {
+        (self.logit_q16, self.prob_q16)
+    }
 }
 
 /// Converts a calibrated `Q16` probability (`0..=65535`) into rounded integer basis points (`0..=10000`).
@@ -255,14 +283,30 @@ pub fn score_unified_diff_with_threshold(
     profile: ValenceProfile,
     high_threshold_bps: u16,
 ) -> Result<RiskReport, ValenceError> {
+    score_unified_diff_with_options(diff, profile, high_threshold_bps, CalibMode::Step)
+}
+
+/// Scores a raw unified diff byte slice with explicit threshold and [`CalibMode`].
+pub fn score_unified_diff_with_options(
+    diff: &[u8],
+    profile: ValenceProfile,
+    high_threshold_bps: u16,
+    calib_mode: CalibMode,
+) -> Result<RiskReport, ValenceError> {
     let model = embedded_model(profile)?;
     let (text, input_trunc) = bounded_diff_text(diff);
-    let ext = extract_full184_diff(text.as_ref());
-    let score = score_features_q10(model, &ext.features_q10, &ext.novel.code_subwords)?;
+    let ext = extract_full184_diff_with_featureset(text.as_ref(), model.feature_set());
+    let score = score_features_q10_with_calib(
+        model,
+        &ext.features_q10,
+        &ext.novel.code_subwords,
+        calib_mode,
+    )?;
     let prob_bps = prob_q16_to_bps(score.prob_u16);
     let band = classify_band(prob_bps, high_threshold_bps);
     Ok(RiskReport {
         profile,
+        calib_mode,
         logit_q16: score.total_q16,
         mlp_q16: score.mlp_q16,
         odt_q16: score.odt_q16,
@@ -270,6 +314,7 @@ pub fn score_unified_diff_with_threshold(
         prob_bps,
         band,
         recommend_escalate: band == RiskBand::Uncertain,
+        tail_saturated: score.tail_saturated,
         truncation_flags: u32::from(ext.truncated_flags | input_trunc),
         files_seen: ext.novel.files_seen,
         hunks_seen: ext.novel.hunks_seen,

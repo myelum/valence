@@ -2,20 +2,26 @@
 
 //! Warm in-process latency benchmark for `valence`.
 //!
-//! Reads a sequence of length-prefixed (`u32` LE byte length + payload) unified diffs from stdin,
-//! warms up the lazy `OnceLock` models, runs 3 timed passes over the stream, and prints JSON
-//! nanosecond summary statistics (`p50`, `p95`, `p99`, `mean`) for extraction and inference.
+//! Reads length-prefixed (`u32` LE byte length + payload) unified diffs from stdin,
+//! warms up models with 1 untimed pass, runs 3 timed passes, and prints JSON nanosecond
+//! summary statistics (`p50`, `p95`, `p99`, `mean`, `max`) for end-to-end, extraction,
+//! and inference-only scoring.
+//!
+//! Optional CLI flags: `--small <path.valence1> --nano <path.valence1> --calib step|interp`.
 
+use std::env;
+use std::fs;
 use std::io::{self, Read};
 use std::process::ExitCode;
 use std::time::Instant;
 
 use valence::{
-    MAX_GUARD_STDIN_BYTES, ValenceProfile, embedded_model, extract_full184_diff,
-    score_features_q10, score_unified_diff,
+    CalibMode, MAX_GUARD_STDIN_BYTES, ValenceModel, ValenceProfile, ValenceScore, decode_model,
+    embedded_model, extract_full184_diff_with_featureset, score_features_q10_with_calib,
 };
 
 const MAX_BENCH_STREAM_BYTES: u64 = 512 * 1024 * 1024;
+const PASSES: usize = 3;
 
 struct LatencyStats {
     p50_ns: u64,
@@ -23,6 +29,54 @@ struct LatencyStats {
     p99_ns: u64,
     mean_ns: u64,
     max_ns: u64,
+}
+
+struct BenchCfg {
+    small_path: Option<String>,
+    nano_path: Option<String>,
+    calib: CalibMode,
+}
+
+fn parse_cfg() -> Result<BenchCfg, String> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let mut cfg = BenchCfg {
+        small_path: None,
+        nano_path: None,
+        calib: CalibMode::Step,
+    };
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--small" => {
+                cfg.small_path = Some(args.get(i + 1).ok_or("missing --small path")?.clone());
+                i += 2;
+            }
+            "--nano" => {
+                cfg.nano_path = Some(args.get(i + 1).ok_or("missing --nano path")?.clone());
+                i += 2;
+            }
+            "--calib" => {
+                let raw = args.get(i + 1).ok_or("missing --calib value")?;
+                cfg.calib = CalibMode::parse_cli(raw)
+                    .ok_or_else(|| format!("invalid --calib `{raw}` (expected step|interp)"))?;
+                i += 2;
+            }
+            other => return Err(format!("unknown bench_diffs flag `{other}`")),
+        }
+    }
+    Ok(cfg)
+}
+
+fn load_or_default(path: Option<&str>, profile: ValenceProfile) -> Result<ValenceModel, String> {
+    match path {
+        Some(p) => {
+            let bytes = fs::read(p).map_err(|e| format!("read `{p}` failed: {e}"))?;
+            decode_model(&bytes).map_err(|e| format!("decode `{p}` failed: {e}"))
+        }
+        None => embedded_model(profile)
+            .cloned()
+            .map_err(|e| format!("embedded model failed: {e}")),
+    }
 }
 
 fn read_framed_diffs() -> Result<Vec<Vec<u8>>, String> {
@@ -100,19 +154,26 @@ fn fmt_stats(name: &str, s: &LatencyStats) -> String {
     )
 }
 
-fn run_bench() -> Result<(), String> {
-    let diffs = read_framed_diffs()?;
-    let small = embedded_model(ValenceProfile::Small).map_err(|e| format!("{e}"))?;
-    let nano = embedded_model(ValenceProfile::Nano).map_err(|e| format!("{e}"))?;
+fn score_e2e(diff: &[u8], model: &ValenceModel, calib: CalibMode) -> Result<ValenceScore, String> {
+    let text = bounded_str(diff);
+    let ext = extract_full184_diff_with_featureset(&text, model.feature_set());
+    score_features_q10_with_calib(model, &ext.features_q10, &ext.novel.code_subwords, calib)
+        .map_err(|e| format!("{e}"))
+}
 
-    // Warm caches with one full untimed pass.
+fn run_bench() -> Result<(), String> {
+    let cfg = parse_cfg()?;
+    let diffs = read_framed_diffs()?;
+    let small = load_or_default(cfg.small_path.as_deref(), ValenceProfile::Small)?;
+    let nano = load_or_default(cfg.nano_path.as_deref(), ValenceProfile::Nano)?;
+    let fs = small.feature_set();
+
     let mut checksum: u64 = 0;
     for d in &diffs {
-        let r = score_unified_diff(d, ValenceProfile::Small).map_err(|e| format!("{e}"))?;
-        checksum = checksum.wrapping_add(u64::from(r.prob_q16));
+        let r = score_e2e(d, &small, cfg.calib)?;
+        checksum = checksum.wrapping_add(u64::from(r.prob_u16));
     }
 
-    const PASSES: usize = 3;
     let cap = diffs.len().saturating_mul(PASSES);
     let mut small_total = Vec::with_capacity(cap);
     let mut nano_total = Vec::with_capacity(cap);
@@ -123,29 +184,39 @@ fn run_bench() -> Result<(), String> {
     for _ in 0..PASSES {
         for d in &diffs {
             let t0 = Instant::now();
-            let r_s = score_unified_diff(d, ValenceProfile::Small).map_err(|e| format!("{e}"))?;
+            let r_s = score_e2e(d, &small, cfg.calib)?;
             small_total.push(u64::try_from(t0.elapsed().as_nanos()).unwrap_or(u64::MAX));
-            checksum = checksum.wrapping_add(u64::from(r_s.prob_q16));
+            checksum = checksum.wrapping_add(u64::from(r_s.prob_u16));
 
             let t1 = Instant::now();
-            let r_n = score_unified_diff(d, ValenceProfile::Nano).map_err(|e| format!("{e}"))?;
+            let r_n = score_e2e(d, &nano, cfg.calib)?;
             nano_total.push(u64::try_from(t1.elapsed().as_nanos()).unwrap_or(u64::MAX));
-            checksum = checksum.wrapping_add(u64::from(r_n.prob_q16));
+            checksum = checksum.wrapping_add(u64::from(r_n.prob_u16));
 
             let text = bounded_str(d);
             let t2 = Instant::now();
-            let ext = extract_full184_diff(&text);
+            let ext = extract_full184_diff_with_featureset(&text, fs);
             extract_ns.push(u64::try_from(t2.elapsed().as_nanos()).unwrap_or(u64::MAX));
 
             let t3 = Instant::now();
-            let s_s = score_features_q10(small, &ext.features_q10, &ext.novel.code_subwords)
-                .map_err(|e| format!("{e}"))?;
+            let s_s = score_features_q10_with_calib(
+                &small,
+                &ext.features_q10,
+                &ext.novel.code_subwords,
+                cfg.calib,
+            )
+            .map_err(|e| format!("{e}"))?;
             small_infer.push(u64::try_from(t3.elapsed().as_nanos()).unwrap_or(u64::MAX));
             checksum = checksum.wrapping_add(u64::from(s_s.prob_u16));
 
             let t4 = Instant::now();
-            let s_n = score_features_q10(nano, &ext.features_q10, &ext.novel.code_subwords)
-                .map_err(|e| format!("{e}"))?;
+            let s_n = score_features_q10_with_calib(
+                &nano,
+                &ext.features_q10,
+                &ext.novel.code_subwords,
+                cfg.calib,
+            )
+            .map_err(|e| format!("{e}"))?;
             nano_infer.push(u64::try_from(t4.elapsed().as_nanos()).unwrap_or(u64::MAX));
             checksum = checksum.wrapping_add(u64::from(s_n.prob_u16));
         }
@@ -159,7 +230,9 @@ fn run_bench() -> Result<(), String> {
         fmt_stats("nano_infer_only", &summarize_ns(nano_infer)),
     ];
     println!(
-        "{{\"count\":{},\"passes\":{},\"checksum\":{},{}}}",
+        "{{\"featureset\":\"{}\",\"calib\":\"{}\",\"count\":{},\"passes\":{},\"checksum\":{},{}}}",
+        fs.as_str(),
+        cfg.calib.as_str(),
         diffs.len(),
         PASSES,
         checksum,

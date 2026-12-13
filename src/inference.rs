@@ -39,6 +39,38 @@ impl VocabI8 {
     }
 }
 
+/// Calibration lookup mode mapping fused `Q16` logits to `u16` probabilities (`0..=65535`).
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CalibMode {
+    /// Legacy v1.0 256-bin step function with hard `[lo_q16, lo_q16 + span_q16]` clamping.
+    #[default]
+    Step = 0,
+    /// Sub-bin integer linear interpolation with monotone saturating hyperbolic/Pade tails.
+    Interp = 1,
+}
+
+impl CalibMode {
+    /// Stable wire identifier emitted in `valence.risk.v1`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Step => "step",
+            Self::Interp => "interp",
+        }
+    }
+
+    /// Parses CLI `--calib` flag (`step` or `interp`).
+    #[must_use]
+    pub fn parse_cli(raw: &str) -> Option<Self> {
+        match raw {
+            "step" => Some(Self::Step),
+            "interp" => Some(Self::Interp),
+            _ => None,
+        }
+    }
+}
+
 /// Validated 256-entry monotone isotonic calibration lookup table (`u16` in `0..=65535`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalibLut256 {
@@ -51,6 +83,15 @@ impl CalibLut256 {
     pub fn try_new(lo_q16: i32, span_q16: i32, lut_u16: [u16; 256]) -> Result<Self, ValenceError> {
         if span_q16 <= 0 {
             return Err(ValenceError::InvalidSpan(span_q16));
+        }
+        for (idx, pair) in lut_u16.windows(2).enumerate() {
+            if pair[0] > pair[1] {
+                return Err(ValenceError::NonMonotoneCalibLut {
+                    idx: idx + 1,
+                    prev: pair[0],
+                    next: pair[1],
+                });
+            }
         }
         Ok(Self {
             lo_q16,
@@ -72,7 +113,20 @@ impl CalibLut256 {
         }
     }
 
-    /// Maps a `Q16` logit to a calibrated probability in `0..=65535` (pure integer).
+    /// Exact integer `Q16` knot coordinate `lo_q16 + ceil(idx * span_q16 / 255)` for `idx in 0..=255`.
+    #[inline]
+    #[must_use]
+    pub const fn knot_q16(&self, idx: u8) -> i64 {
+        let lo = self.lo_q16 as i64;
+        let span = if self.span_q16 > 0 {
+            self.span_q16 as i64
+        } else {
+            0
+        };
+        lo + ((idx as i64) * span + 254) / 255
+    }
+
+    /// Legacy v1.0 step lookup mapping a `Q16` logit to `0..=65535` (pure integer).
     #[inline]
     pub fn lookup(&self, score_q16: i32) -> u16 {
         if self.span_q16 <= 0 {
@@ -83,6 +137,71 @@ impl CalibLut256 {
         let num = clamped - i64::from(self.lo_q16);
         let idx = (num.saturating_mul(255) / i64::from(self.span_q16)).clamp(0, 255) as usize;
         self.lut_u16[idx]
+    }
+
+    /// Pure-integer sub-bin linear interpolation with monotone saturating hyperbolic/Pade tails.
+    ///
+    /// Bit-identical to [`Self::lookup`] at all 256 integer knots [`Self::knot_q16`], monotone
+    /// across `i32::MIN..=i32::MAX`, zero overflow, and `0 LSB` matched to `cuda/valence_sm89.cu`.
+    #[inline]
+    pub fn lookup_interp(&self, score_q16: i32) -> u16 {
+        if self.span_q16 <= 0 {
+            return self.lut_u16[128];
+        }
+        let lo = i64::from(self.lo_q16);
+        let span = i64::from(self.span_q16);
+        let hi = lo + span;
+        let s = i64::from(score_q16);
+        let first = i64::from(self.lut_u16[0]);
+        let last = i64::from(self.lut_u16[255]);
+        let k = (span / 8).max(1);
+        if s >= hi {
+            let cap = (last + 65_535) / 2;
+            let d = s - hi;
+            return (last + ((cap - last) * d) / (d + k)) as u16;
+        }
+        if s <= lo {
+            let floor = first / 2;
+            let d = lo - s;
+            return (first - ((first - floor) * d) / (d + k)) as u16;
+        }
+        let num = (s - lo) * 255;
+        let idx = (num / span) as usize;
+        let x0 = lo + ((idx as i64) * span + 254) / 255;
+        let x1 = lo + (((idx as i64) + 1) * span + 254) / 255;
+        let dx = (x1 - x0).max(1);
+        let ds = (s - x0).clamp(0, dx);
+        let a = i64::from(self.lut_u16[idx]);
+        let b = i64::from(self.lut_u16[idx + 1]);
+        (a + ((b - a) * ds + (dx >> 1)) / dx) as u16
+    }
+
+    /// Dispatches [`Self::lookup`] (`Step`) or [`Self::lookup_interp`] (`Interp`).
+    #[inline]
+    pub fn lookup_mode(&self, score_q16: i32, mode: CalibMode) -> u16 {
+        match mode {
+            CalibMode::Step => self.lookup(score_q16),
+            CalibMode::Interp => self.lookup_interp(score_q16),
+        }
+    }
+
+    /// Returns `true` when `score_q16` sits on the LUT's terminal plateau or outside `[lo, hi]`,
+    /// indicating callers should rank commits by raw `logit_q16` rather than `prob_u16`.
+    #[inline]
+    #[must_use]
+    pub fn is_tail_saturated(&self, score_q16: i32) -> bool {
+        if self.span_q16 <= 0 {
+            return true;
+        }
+        let lo = i64::from(self.lo_q16);
+        let span = i64::from(self.span_q16);
+        let hi = lo + span;
+        let s = i64::from(score_q16);
+        if s <= lo || s >= hi {
+            return true;
+        }
+        let idx = (((s - lo) * 255) / span).clamp(0, 254) as usize;
+        self.lut_u16[idx] == self.lut_u16[255] || self.lut_u16[idx + 1] == self.lut_u16[0]
     }
 
     pub const fn lo_q16(&self) -> i32 {
@@ -133,6 +252,16 @@ pub struct ValenceScore {
     pub total_q16: i32,
     pub prob_u16: u16,
     pub buggy_decision: bool,
+    pub tail_saturated: bool,
+}
+
+impl ValenceScore {
+    /// Raw fused `Q16` log-odds score for tie-free ranking across saturated LUT tails.
+    #[inline]
+    #[must_use]
+    pub const fn logit_q16(&self) -> i32 {
+        self.total_q16
+    }
 }
 
 /// Standardizes raw `Q10 i16` features into `Q8 i16` in `[-2048, +2047]` (pure integer).
@@ -308,14 +437,27 @@ pub fn eval_vocab_i8(entries: &[(u64, u16)], vocab: &VocabI8) -> i32 {
     scaled.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
 }
 
-/// Scores pre-standardized MLP features (`Q8 i16`) + raw `Q10 i16` ODT features + optional vocab.
-///
-/// Fails closed if `x_q10.len() != model.n_features()` or `x_std_q8.len() != model.n_features()`.
+/// Scores pre-standardized MLP features (`Q8 i16`) + raw `Q10 i16` ODT features + optional vocab
+/// under [`CalibMode::Step`] (bit-exact v1.0 default).
 pub fn score_prestd(
     model: &ValenceModel,
     x_q10: &[i16],
     x_std_q8: &[i16],
     vocab_entries: &[(u64, u16)],
+) -> Result<ValenceScore, ValenceError> {
+    score_prestd_with_calib(model, x_q10, x_std_q8, vocab_entries, CalibMode::Step)
+}
+
+/// Scores pre-standardized MLP features (`Q8 i16`) + raw `Q10 i16` ODT features + optional vocab
+/// with an explicit [`CalibMode`].
+///
+/// Fails closed if `x_q10.len() != model.n_features()` or `x_std_q8.len() != model.n_features()`.
+pub fn score_prestd_with_calib(
+    model: &ValenceModel,
+    x_q10: &[i16],
+    x_std_q8: &[i16],
+    vocab_entries: &[(u64, u16)],
+    calib_mode: CalibMode,
 ) -> Result<ValenceScore, ValenceError> {
     let expected = usize::from(model.n_features);
     if x_q10.len() != expected {
@@ -358,7 +500,8 @@ pub fn score_prestd(
         .saturating_add(t_odt)
         .saturating_add(t_voc)
         .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-    let prob_u16 = model.calib.lookup(total_q16);
+    let prob_u16 = model.calib.lookup_mode(total_q16, calib_mode);
+    let tail_saturated = model.calib.is_tail_saturated(total_q16);
     Ok(ValenceScore {
         mlp_raw_i32,
         mlp_q16,
@@ -368,16 +511,27 @@ pub fn score_prestd(
         total_q16,
         prob_u16,
         buggy_decision: prob_u16 >= 32_768,
+        tail_saturated,
     })
 }
 
-/// Scores raw `Q10 i16` feature vector (standardizing internally in pure integer for the MLP).
-///
-/// Fails closed if `x_q10.len() != model.n_features()`.
+/// Scores raw `Q10 i16` feature vector under [`CalibMode::Step`] (bit-exact v1.0 default).
 pub fn score_features_q10(
     model: &ValenceModel,
     x_q10: &[i16],
     vocab_entries: &[(u64, u16)],
+) -> Result<ValenceScore, ValenceError> {
+    score_features_q10_with_calib(model, x_q10, vocab_entries, CalibMode::Step)
+}
+
+/// Scores raw `Q10 i16` feature vector with an explicit [`CalibMode`].
+///
+/// Fails closed if `x_q10.len() != model.n_features()`.
+pub fn score_features_q10_with_calib(
+    model: &ValenceModel,
+    x_q10: &[i16],
+    vocab_entries: &[(u64, u16)],
+    calib_mode: CalibMode,
 ) -> Result<ValenceScore, ValenceError> {
     let expected = usize::from(model.n_features);
     if x_q10.len() != expected {
@@ -390,5 +544,5 @@ pub fn score_features_q10(
     if let Some(mlp) = &model.mlp {
         standardize_q10_to_q8(x_q10, &mlp.mu_q10, &mlp.inv_sd_q16, &mut x_std)?;
     }
-    score_prestd(model, x_q10, &x_std, vocab_entries)
+    score_prestd_with_calib(model, x_q10, &x_std, vocab_entries, calib_mode)
 }

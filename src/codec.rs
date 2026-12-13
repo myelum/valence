@@ -6,10 +6,11 @@
 use std::fmt;
 
 use crate::inference::{CalibLut256, FusionQ16, VocabI8};
+use crate::lang::FeatureSet;
 use crate::model::{
-    ActMode, FLAG_HAS_MLP, FLAG_HAS_ODT, FLAG_HAS_VOCAB, MAX_FEATURES, MAX_MLP_HIDDEN,
-    MAX_MLP_LAYERS, MAX_ODT_DEPTH, MAX_ODT_TREES, MAX_VOCAB_SLOTS, MlpI8, MlpLayerI8, OdtForestI8,
-    OdtTreeI8, ValenceModel,
+    ActMode, FLAG_FEATSET_V11, FLAG_HAS_MLP, FLAG_HAS_ODT, FLAG_HAS_VOCAB, MAX_FEATURES,
+    MAX_MLP_HIDDEN, MAX_MLP_LAYERS, MAX_ODT_DEPTH, MAX_ODT_TREES, MAX_VOCAB_SLOTS, MlpI8,
+    MlpLayerI8, OdtForestI8, OdtTreeI8, ValenceModel,
 };
 
 /// 8-byte binary header magic for VALENCE v1.0 models.
@@ -18,7 +19,7 @@ pub const VALENCE1_MAGIC: [u8; 8] = *b"VALENCE1";
 /// Binary format version for VALENCE v1.0.
 pub const VALENCE1_VERSION: u32 = 1;
 
-const KNOWN_FLAGS_MASK: u32 = FLAG_HAS_MLP | FLAG_HAS_ODT | FLAG_HAS_VOCAB;
+const KNOWN_FLAGS_MASK: u32 = FLAG_HAS_MLP | FLAG_HAS_ODT | FLAG_HAS_VOCAB | FLAG_FEATSET_V11;
 
 /// Errors returned while decoding or validating a `VALENCE1` payload.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +34,7 @@ pub enum ValenceError {
     InvalidShift(u8),
     InvalidActMode(u8),
     InvalidSpan(i32),
+    NonMonotoneCalibLut { idx: usize, prev: u16, next: u16 },
     FeatureDimMismatch { expected: usize, got: usize },
 }
 
@@ -59,6 +61,10 @@ impl fmt::Display for ValenceError {
             Self::InvalidShift(s) => write!(f, "invalid fixed-point right shift: {s}"),
             Self::InvalidActMode(a) => write!(f, "invalid MLP activation mode: {a}"),
             Self::InvalidSpan(sp) => write!(f, "invalid calibration LUT span_q16: {sp}"),
+            Self::NonMonotoneCalibLut { idx, prev, next } => write!(
+                f,
+                "non-monotone calibration LUT at index {idx}: {prev} > {next}"
+            ),
             Self::FeatureDimMismatch { expected, got } => {
                 write!(f, "feature length mismatch: expected {expected}, got {got}")
             }
@@ -278,6 +284,9 @@ pub fn encode_model(model: &ValenceModel) -> Vec<u8> {
     if model.vocab.is_some() {
         flags |= FLAG_HAS_VOCAB;
     }
+    if model.feature_set == FeatureSet::V11 {
+        flags |= FLAG_FEATSET_V11;
+    }
     let mut out = Vec::with_capacity(1024);
     out.extend_from_slice(&VALENCE1_MAGIC);
     out.extend_from_slice(&VALENCE1_VERSION.to_le_bytes());
@@ -388,5 +397,10 @@ pub fn decode_model(bytes: &[u8]) -> Result<ValenceModel, ValenceError> {
     if r.remaining() != 0 {
         return Err(ValenceError::TrailingBytes(r.remaining()));
     }
-    ValenceModel::try_new(n_features, fusion, mlp, odt, vocab, calib)
+    let feature_set = if (flags & FLAG_FEATSET_V11) != 0 {
+        FeatureSet::V11
+    } else {
+        FeatureSet::V10
+    };
+    ValenceModel::try_new_with_featureset(feature_set, n_features, fusion, mlp, odt, vocab, calib)
 }

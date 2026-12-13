@@ -4,7 +4,8 @@
 //! Jensen-Shannon divergence (`JSD`), total variation (`L1`), LZ-4gram novelty, and
 //! bounded map/set utilities with zero floating-point operations.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::atoms::{AtomPolarity, split_camel_lower};
 use crate::math::{
@@ -41,6 +42,31 @@ pub fn clamp_i16(v: i64) -> i16 {
     v.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
 }
 
+#[derive(Default)]
+pub(crate) struct IdentityU64Hasher(u64);
+
+impl Hasher for IdentityU64Hasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = i;
+    }
+}
+
+pub(crate) type U64HashSet = HashSet<u64, BuildHasherDefault<IdentityU64Hasher>>;
+pub(crate) type U64HashMap<V> = HashMap<u64, V, BuildHasherDefault<IdentityU64Hasher>>;
+
 #[inline]
 pub(crate) fn cap_insert<T: Ord>(set: &mut BTreeSet<T>, val: T, trunc: &mut u8) {
     if set.contains(&val) {
@@ -54,7 +80,30 @@ pub(crate) fn cap_insert<T: Ord>(set: &mut BTreeSet<T>, val: T, trunc: &mut u8) 
 }
 
 #[inline]
+pub(crate) fn cap_insert_u64(set: &mut U64HashSet, val: u64, trunc: &mut u8) {
+    if set.contains(&val) {
+        return;
+    }
+    if set.len() < MAX_DISTINCT_KEYS {
+        set.insert(val);
+    } else {
+        *trunc |= TRUNC_DISTINCT_KEYS;
+    }
+}
+
+#[inline]
 pub(crate) fn cap_bump<K: Ord>(map: &mut BTreeMap<K, u32>, key: K, trunc: &mut u8) {
+    if let Some(v) = map.get_mut(&key) {
+        *v = v.saturating_add(1);
+    } else if map.len() < MAX_DISTINCT_KEYS {
+        map.insert(key, 1);
+    } else {
+        *trunc |= TRUNC_DISTINCT_KEYS;
+    }
+}
+
+#[inline]
+pub(crate) fn cap_bump_u64(map: &mut U64HashMap<u32>, key: u64, trunc: &mut u8) {
     if let Some(v) = map.get_mut(&key) {
         *v = v.saturating_add(1);
     } else if map.len() < MAX_DISTINCT_KEYS {

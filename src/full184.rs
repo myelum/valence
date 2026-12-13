@@ -8,19 +8,22 @@
 //! - `[116..152]`: `struct_s4[40..76]` (Levy areas x6, Riesz/gaps x5, 5x5 class bigram deltas x25)
 //! - `[152..184]`: `novel_q10` (Pillar A Bonds x16 + Pillar C Atom256 JSD/H1/H2/LZ4/LineEnt x16)
 
-use crate::extract::{MAX_DIFF_SCAN_BYTES, ValenceExtraction, extract_valence_diff};
+use crate::extract::{
+    MAX_DIFF_SCAN_BYTES, ValenceExtraction, extract_valence_diff_with_featureset,
+};
+use crate::lang::FeatureSet;
 use crate::math::{CHANNELS, cos_u8, sin_u8};
 use crate::math::{Q12, SCALE_UNIT, log1p_q10, log1p_q12};
-use crate::s4_hunk::extract_s4;
+use crate::s4_hunk::extract_s4_with_featureset;
 use crate::stats::{TRUNC_ATOM_SEQ, TRUNC_DIFF_BYTES, clamp_i16, truncate_utf8};
-use crate::v05_geo::extract_v05_geo;
+use crate::v05_geo::extract_v05_geo_with_featureset;
 use crate::wave::{Bitset16K, PHASOR_SEED, Wave64, Wave64Sum};
 
 /// Total deterministic zero-vocab feature dimension for production VALENCE v1.0 models (`184`).
 pub const VALENCE_FULL_DIM: usize = 184;
 
 /// Exact sorted 41-token guard table matching `GUARD_TOK` in `extract_v05.cpp` and `extract_stage4.cpp`.
-const V05_GUARD_TOKENS: &[&str] = &[
+pub(crate) const V05_GUARD_TOKENS: &[&str] = &[
     "AtomicBoolean",
     "AtomicInteger",
     "AtomicLong",
@@ -195,8 +198,13 @@ impl Full184Extraction {
     }
 }
 
-/// Extracts the full 184-dimensional pure-integer `Q10 i16` feature vector from a unified git diff.
+/// Extracts the full 184-dimensional pure-integer `Q10 i16` feature vector under [`FeatureSet::V10`].
 pub fn extract_full184_diff(diff: &str) -> Full184Extraction {
+    extract_full184_diff_with_featureset(diff, FeatureSet::V10)
+}
+
+/// Extracts the full 184-dimensional pure-integer `Q10 i16` feature vector under `fs`.
+pub fn extract_full184_diff_with_featureset(diff: &str, fs: FeatureSet) -> Full184Extraction {
     let mut trunc = 0u8;
     let scan = if diff.len() > MAX_DIFF_SCAN_BYTES {
         trunc |= TRUNC_DIFF_BYTES;
@@ -204,9 +212,9 @@ pub fn extract_full184_diff(diff: &str) -> Full184Extraction {
     } else {
         diff
     };
-    let v05 = extract_v05_geo(scan);
-    let s4 = extract_s4(scan);
-    let novel = extract_valence_diff(scan);
+    let v05 = extract_v05_geo_with_featureset(scan, fs);
+    let s4 = extract_s4_with_featureset(scan, fs);
+    let novel = extract_valence_diff_with_featureset(scan, fs);
 
     let mut features_q10 = [0i16; VALENCE_FULL_DIM];
     features_q10[0..28].copy_from_slice(&v05.core_geo28);

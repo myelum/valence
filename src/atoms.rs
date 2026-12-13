@@ -3,6 +3,8 @@
 //! Strictly zero repository-private strings and zero floating-point arithmetic.
 //! Mirrors `extract_valence.cpp` (`VALENCE v1.0`) atom assignments deterministically.
 
+use crate::lang::{FeatureSet, LangId, char_literal_end};
+
 /// Maximum packed atom tokens retained per commit sequence.
 pub const MAX_SEQ_TOKENS: usize = 2048;
 
@@ -136,6 +138,53 @@ pub fn keyword_atom(tok: &str) -> Option<u8> {
         "Deprecated" => 62,
         "Integer" => 63,
         "Long" => 64,
+        _ => return None,
+    };
+    Some(id)
+}
+
+/// Maps polyglot keywords onto universal `1..=64` atom slots under [`FeatureSet::V11`],
+/// keeping `V10` and `LangId::Java` scoped exclusively to [`keyword_atom`].
+pub fn keyword_atom_for_lang(tok: &str, lang: LangId, fs: FeatureSet) -> Option<u8> {
+    if fs == FeatureSet::V10 || matches!(lang, LangId::Java | LangId::Other) {
+        return keyword_atom(tok);
+    }
+    if let Some(id) = keyword_atom(tok) {
+        return Some(id);
+    }
+    let id = match tok {
+        "elif" => 2,
+        "loop" | "range" => 3,
+        "match" | "select" => 6,
+        "except" | "recover" => 10,
+        "defer" | "with" => 11,
+        "raise" | "panic" => 12,
+        "yield" => 14,
+        "fallthrough" => 16,
+        "unsafe" | "async" | "await" | "go" | "chan" => 17,
+        "mut" => 18,
+        "const" | "let" | "var" | "readonly" | "constexpr" => 19,
+        "pub" | "export" => 21,
+        "struct" | "union" => 24,
+        "trait" | "type" | "typedef" => 25,
+        "impl" => 28,
+        "make" | "Box" => 29,
+        "None" | "nil" | "undefined" | "NULL" | "nullptr" => 30,
+        "True" | "TRUE" => 31,
+        "False" | "FALSE" => 32,
+        "self" | "Self" | "cls" => 33,
+        "fn" | "func" | "def" | "function" | "lambda" => 37,
+        "bool" | "BOOL" => 38,
+        "i32" | "u32" | "isize" | "usize" | "int32" | "uint32" | "int32_t" | "uint32_t"
+        | "size_t" | "ssize_t" => 41,
+        "i64" | "u64" | "int64" | "uint64" | "int64_t" | "uint64_t" => 42,
+        "f32" | "f64" | "float32" | "float64" | "number" => 44,
+        "use" | "from" | "mod" | "crate" | "namespace" => 50,
+        "str" | "string" => 51,
+        "Vec" | "Array" => 53,
+        "Record" => 54,
+        "Some" | "Ok" | "Option" | "Result" | "Promise" => 56,
+        "Err" | "Error" | "TypeError" | "ValueError" => 57,
         _ => return None,
     };
     Some(id)
@@ -300,7 +349,26 @@ pub fn ident_to_atom(
     next_lparen: bool,
     tmp_parts: &mut Vec<String>,
 ) -> u8 {
-    if let Some(kw) = keyword_atom(tok) {
+    ident_to_atom_for_lang(
+        tok,
+        prev_dot,
+        next_lparen,
+        LangId::Java,
+        FeatureSet::V10,
+        tmp_parts,
+    )
+}
+
+/// Language-aware identifier-to-atom mapper used under [`FeatureSet::V11`].
+pub fn ident_to_atom_for_lang(
+    tok: &str,
+    prev_dot: bool,
+    next_lparen: bool,
+    lang: LangId,
+    fs: FeatureSet,
+    tmp_parts: &mut Vec<String>,
+) -> u8 {
+    if let Some(kw) = keyword_atom_for_lang(tok, lang, fs) {
         tmp_parts.clear();
         return kw;
     }
@@ -398,6 +466,28 @@ pub(crate) fn scan_quoted_atom(bytes: &[u8], i: usize) -> (u8, usize) {
     (aid, (j + 1).min(bytes.len()))
 }
 
+pub(crate) fn scan_quoted_atom_for_lang(
+    bytes: &[u8],
+    i: usize,
+    lang: LangId,
+    fs: FeatureSet,
+) -> Option<(u8, usize)> {
+    let c = bytes[i];
+    if fs == FeatureSet::V10 {
+        return (c == b'"' || c == b'\'').then(|| scan_quoted_atom(bytes, i));
+    }
+    if c == b'"' || c == b'`' {
+        return Some(scan_quoted_atom(bytes, i));
+    }
+    if c == b'\'' {
+        if matches!(lang, LangId::Python | LangId::TsJs) {
+            return Some(scan_quoted_atom(bytes, i));
+        }
+        return char_literal_end(bytes, i).map(|end| (109, end));
+    }
+    None
+}
+
 pub(crate) fn scan_number_atom(t: &str, i: usize) -> (u8, usize) {
     let bytes = t.as_bytes();
     let mut j = i + 1;
@@ -417,4 +507,34 @@ pub(crate) fn scan_op_atom(t: &str, i: usize) -> (u8, bool, usize) {
             || (c == b'-' && bytes[i + 1] == b'>'));
     let j = i + 1 + usize::from(two);
     (op_atom(&t[i..j]), &t[i..j] == ".", j)
+}
+
+pub(crate) fn scan_op_atom_for_lang(
+    t: &str,
+    i: usize,
+    lang: LangId,
+    fs: FeatureSet,
+) -> (u8, bool, bool, usize) {
+    if fs == FeatureSet::V10 || lang == LangId::Java {
+        let (aid, is_dot, next_i) = scan_op_atom(t, i);
+        return (aid, is_dot, false, next_i);
+    }
+    let bytes = t.as_bytes();
+    let c = bytes[i];
+    let next = bytes.get(i + 1).copied();
+    if c == b'?' && next == Some(b'.') && lang == LangId::TsJs {
+        return (92, true, true, i + 2);
+    }
+    if c == b'?' && next == Some(b'?') && lang == LangId::TsJs {
+        return (92, false, true, i + 2);
+    }
+    if c == b':' && next == Some(b'=') && lang == LangId::Go {
+        return (81, false, false, i + 2);
+    }
+    if c == b'=' && next == Some(b'>') && matches!(lang, LangId::Rust | LangId::TsJs) {
+        return (71, false, false, i + 2);
+    }
+    let (aid, is_dot, next_i) = scan_op_atom(t, i);
+    let is_guard = c == b'?' && lang == LangId::Rust;
+    (aid, is_dot, is_guard, next_i)
 }

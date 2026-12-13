@@ -199,6 +199,128 @@ fn codec_roundtrip_and_fail_closed_validation() {
     // Header=20B, Fusion=28B, lo_q16=4B -> span_q16 at offset 52..56
     bad_span[52..56].copy_from_slice(&0i32.to_le_bytes());
     assert_eq!(decode_model(&bad_span), Err(ValenceError::InvalidSpan(0)));
+
+    // Non-monotone calibration LUT fails closed at both constructor and codec!
+    let mut non_mono_lut = [100u16; 256];
+    non_mono_lut[42] = 500;
+    non_mono_lut[43] = 499;
+    assert_eq!(
+        CalibLut256::try_new(-65_536, 131_072, non_mono_lut),
+        Err(ValenceError::NonMonotoneCalibLut {
+            idx: 43,
+            prev: 500,
+            next: 499,
+        })
+    );
+    let mut bad_lut = bytes.clone();
+    // LUT u16[0..256] starts at offset 56; set lut[10] = 3000 (> lut[9]=2313), lut[11] = 2999
+    bad_lut[56 + 20..56 + 22].copy_from_slice(&3000u16.to_le_bytes());
+    bad_lut[56 + 22..56 + 24].copy_from_slice(&2999u16.to_le_bytes());
+    assert_eq!(
+        decode_model(&bad_lut),
+        Err(ValenceError::NonMonotoneCalibLut {
+            idx: 11,
+            prev: 3000,
+            next: 2999,
+        })
+    );
+}
+
+#[test]
+fn calib_interp_knot_identity_monotonicity_tails_and_extremes() {
+    let small = embedded_model(ValenceProfile::Small).expect("small model");
+    let nano = embedded_model(ValenceProfile::Nano).expect("nano model");
+    let ramp = CalibLut256::linear_default();
+    let mut custom_arr = [0u16; 256];
+    for (i, slot) in custom_arr.iter_mut().enumerate() {
+        *slot = (1_000 + (i as u32 * 60_000) / 255) as u16;
+    }
+    let custom = CalibLut256::try_new(-255_000, 510_000, custom_arr).expect("monotone custom lut");
+
+    for lut in [small.calib(), nano.calib(), &ramp, &custom] {
+        // 1. Exact bit-identity across all 256 knots!
+        for k in 0u8..=255u8 {
+            let xk = i32::try_from(lut.knot_q16(k)).expect("knot in i32");
+            let step_v = lut.lookup(xk);
+            let interp_v = lut.lookup_interp(xk);
+            assert_eq!(
+                step_v,
+                lut.lut_u16()[usize::from(k)],
+                "step knot {k} mismatch at x={xk}"
+            );
+            assert_eq!(
+                interp_v,
+                step_v,
+                "interp knot {k} mismatch at x={xk} (span={})",
+                lut.span_q16()
+            );
+            assert_eq!(lut.lookup_mode(xk, CalibMode::Step), step_v);
+            assert_eq!(lut.lookup_mode(xk, CalibMode::Interp), interp_v);
+        }
+
+        // 2. Monotonicity across 65,536 points spanning [lo - span, hi + span] + i32 extremes!
+        let lo = i64::from(lut.lo_q16());
+        let span = i64::from(lut.span_q16());
+        let hi = lo + span;
+        let sweep_lo = (lo - span).max(i64::from(i32::MIN));
+        let sweep_hi = (hi + span).min(i64::from(i32::MAX));
+        let mut prev_s = i32::MIN;
+        let mut prev_step = lut.lookup(prev_s);
+        let mut prev_interp = lut.lookup_interp(prev_s);
+        for i in 0..=65_536i64 {
+            let s64 = sweep_lo + ((sweep_hi - sweep_lo) * i) / 65_536;
+            let s = s64 as i32;
+            let v_step = lut.lookup(s);
+            let v_interp = lut.lookup_interp(s);
+            if s >= prev_s {
+                assert!(
+                    v_step >= prev_step,
+                    "step non-monotone at {prev_s}->{s}: {prev_step}->{v_step}"
+                );
+                assert!(
+                    v_interp >= prev_interp,
+                    "interp non-monotone at {prev_s}->{s}: {prev_interp}->{v_interp}"
+                );
+            }
+            prev_s = s;
+            prev_step = v_step;
+            prev_interp = v_interp;
+        }
+        for &ext in &[
+            i32::MIN,
+            i32::MIN + 1,
+            -10_000_000,
+            (lo - 1) as i32,
+            lo as i32,
+            (lo + 1) as i32,
+            0,
+            (hi - 1) as i32,
+            hi as i32,
+            (hi + 1) as i32,
+            10_000_000,
+            i32::MAX - 1,
+            i32::MAX,
+        ] {
+            let _ = lut.lookup(ext);
+            let _ = lut.lookup_interp(ext);
+        }
+        assert!(lut.lookup_interp(i32::MIN) <= lut.lut_u16()[0]);
+        assert!(lut.lookup_interp(i32::MAX) >= lut.lut_u16()[255]);
+    }
+
+    // 3. Tail saturation flag catches out-of-range logits AND terminal isotonic plateaus.
+    assert!(!ramp.is_tail_saturated(0));
+    assert!(ramp.is_tail_saturated(ramp.lo_q16()));
+    assert!(ramp.is_tail_saturated(ramp.lo_q16() + ramp.span_q16()));
+    // Shipped Small plateau starts at index 252 (knot_q16(252) == 144_326).
+    let small_cal = small.calib();
+    assert_eq!(small_cal.knot_q16(252), 144_326);
+    assert!(!small_cal.is_tail_saturated(0));
+    assert!(small_cal.is_tail_saturated(144_326));
+    assert!(small_cal.is_tail_saturated(i32::MAX));
+    // Above hi, Interp strictly lifts probability above the clamped Step ceiling 61_081.
+    assert_eq!(small_cal.lookup(i32::MAX), 61_081);
+    assert!(small_cal.lookup_interp(i32::MAX) > 61_081);
 }
 
 #[test]
@@ -438,9 +560,11 @@ fn embedded_weights_match_magic_sha256_and_decode_cleanly() {
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
 
-    for (profile, expected_len, expect_odt) in [
-        (ValenceProfile::Small, 52_810usize, true),
-        (ValenceProfile::Nano, 7_742usize, false),
+    for (profile, expected_len, expect_odt, expect_fs) in [
+        (ValenceProfile::Small, 52_810usize, true, FeatureSet::V10),
+        (ValenceProfile::Nano, 7_742usize, false, FeatureSet::V10),
+        (ValenceProfile::SmallV11, 52_810usize, true, FeatureSet::V11),
+        (ValenceProfile::NanoV11, 7_742usize, false, FeatureSet::V11),
     ] {
         let raw = embedded_weight_bytes(profile);
         assert_eq!(
@@ -463,6 +587,7 @@ fn embedded_weights_match_magic_sha256_and_decode_cleanly() {
 
         let model = embedded_model(profile).expect("embedded model decodes");
         assert_eq!(usize::from(model.n_features()), VALENCE_FULL_DIM);
+        assert_eq!(model.feature_set(), expect_fs);
         assert!(model.mlp().is_some());
         assert_eq!(model.odt().is_some(), expect_odt);
     }
@@ -565,4 +690,157 @@ fn threshold_parsing_band_classification_and_edge_diffs() {
     }
     let r_huge = score_unified_diff(&huge, ValenceProfile::Small).expect("truncated huge diff");
     assert_ne!(r_huge.truncation_flags & u32::from(TRUNC_DIFF_BYTES), 0);
+}
+
+#[test]
+fn v11_codec_flag_polyglot_roles_java_isolation_and_order_independent_bonds() {
+    use valence::scan::FileRole;
+
+    // 1. FLAG_FEATSET_V11 binds ValenceModel to FeatureSet::V11; legacy headers decode as V10.
+    let m_v10 = sample_tiny_model(ActMode::Relu2);
+    assert_eq!(m_v10.feature_set(), FeatureSet::V10);
+    assert_eq!(m_v10.flags() & FLAG_FEATSET_V11, 0);
+    let dec_v10 = decode_model(&encode_model(&m_v10)).expect("decode v10");
+    assert_eq!(dec_v10.feature_set(), FeatureSet::V10);
+
+    let m_v11 = ValenceModel::try_new_with_featureset(
+        FeatureSet::V11,
+        4,
+        m_v10.fusion(),
+        m_v10.mlp().cloned(),
+        m_v10.odt().cloned(),
+        m_v10.vocab().cloned(),
+        m_v10.calib().clone(),
+    )
+    .expect("v11 model");
+    assert_eq!(m_v11.feature_set(), FeatureSet::V11);
+    assert_ne!(m_v11.flags() & FLAG_FEATSET_V11, 0);
+    let dec_v11 = decode_model(&encode_model(&m_v11)).expect("decode v11");
+    assert_eq!(dec_v11.feature_set(), FeatureSet::V11);
+    assert_eq!(dec_v11, m_v11);
+
+    // 2. Polyglot source and test path classification under V11 vs V10 freeze.
+    let prod_cases = [
+        ("src/parser.rs", LangId::Rust),
+        ("src/_pytest/main.py", LangId::Python),
+        ("modules/caddyhttp/server.go", LangId::Go),
+        ("packages/vite/src/node/index.ts", LangId::TsJs),
+        ("packages/vite/src/client/app.tsx", LangId::TsJs),
+        ("src/helper.js", LangId::TsJs),
+        ("src/ui.jsx", LangId::TsJs),
+        ("src/unix/pipe.c", LangId::CCpp),
+        ("src/net.cc", LangId::CCpp),
+        ("src/engine.cpp", LangId::CCpp),
+        ("include/uv.h", LangId::CCpp),
+        ("include/engine.hpp", LangId::CCpp),
+    ];
+    for (path, want_lang) in prod_cases {
+        let (v10_info, _) = classify_file(path, FeatureSet::V10);
+        assert_eq!(v10_info.role, FileRole::OtherCode, "v10 freeze for {path}");
+        let (v11_info, _) = classify_file(path, FeatureSet::V11);
+        assert_eq!(v11_info.role, FileRole::PROD_CODE, "v11 prod for {path}");
+        assert_eq!(v11_info.lang, want_lang);
+        assert!(v11_info.is_source && !v11_info.is_test);
+    }
+
+    let test_cases = [
+        ("modules/caddyhttp/server_test.go", LangId::Go),
+        ("src/parser_test.rs", LangId::Rust),
+        ("testing/test_runner.py", LangId::Python),
+        ("packages/vite/src/config.spec.ts", LangId::TsJs),
+        ("packages/vite/src/config.test.tsx", LangId::TsJs),
+        ("tests/integration.rs", LangId::Rust),
+        ("test/test-tcp.c", LangId::CCpp),
+        ("benches/throughput.rs", LangId::Rust),
+    ];
+    for (path, want_lang) in test_cases {
+        let (v11_info, _) = classify_file(path, FeatureSet::V11);
+        assert_eq!(v11_info.role, FileRole::TEST_CODE, "v11 test for {path}");
+        assert_eq!(v11_info.lang, want_lang);
+        assert!(v11_info.is_source && v11_info.is_test);
+    }
+
+    // 3. Java isolation: Java identifiers `err`, `len`, `type`, `match`, `defer` stay normal
+    // identifiers (not keywords/guards) on `.java` files under BOTH V10 and V11!
+    let java_diff = "\
+diff --git a/src/org/demo/Worker.java b/src/org/demo/Worker.java
+@@ -1,4 +1,5 @@
+ public class Worker {
+-    int err = computeLen(len, type);
++    int match = computeLen(defer, select);
+     useVal(err);
+ }
+";
+    let j10 = extract_full184_diff_with_featureset(java_diff, FeatureSet::V10);
+    let j11 = extract_full184_diff_with_featureset(java_diff, FeatureSet::V11);
+    // Zero arity change here (both 2 args), so ALL 184 features on this Java diff match bit-for-bit!
+    assert_eq!(j10.features_q10, j11.features_q10);
+}
+
+#[test]
+fn v11_polyglot_structural_activation_and_order_independent_bonds() {
+    // Polyglot structural activation + 0->1 arity + multiset arity + reversed file-order invariance!
+    let file_caller = "\
+diff --git a/src/caller.rs b/src/caller.rs
+@@ -5,6 +5,6 @@ pub fn run<'a>(ctx: &'a Ctx) -> Result<(), ErrKind> {
+-    init_engine();
+-    dispatch(vec![a, b]);
+-    dispatch(x, y);
++    init_engine(ctx)?;
++    dispatch(\"a,b\", flag,);
++    dispatch(x, y);
+     use_orphan(old_handle);
+ }
+";
+    let file_callee = "\
+diff --git a/src/callee.rs b/src/callee.rs
+@@ -1,4 +1,4 @@
+-pub fn init_engine() {
++pub fn init_engine<'a>(ctx: &'a Ctx) -> Result<(), ErrKind> {
+-    let old_handle = acquire_lock();
++    let fresh_unused = acquire_lock()?;
+ }
+";
+    let diff_ab = format!("{file_caller}{file_callee}");
+    let diff_ba = format!("{file_callee}{file_caller}");
+
+    let r10 = extract_full184_diff_with_featureset(&diff_ab, FeatureSet::V10);
+    let r11_ab = extract_full184_diff_with_featureset(&diff_ab, FeatureSet::V11);
+    let r11_ba = extract_full184_diff_with_featureset(&diff_ba, FeatureSet::V11);
+
+    // Under V10, Pillar A bonds [152..168], GuardFieldAcc [80..86], BivectorAcc [86..88] were ALL ZERO on Rust!
+    assert_eq!(&r10.features_q10[152..168], &[0i16; 16]);
+    assert_eq!(&r10.features_q10[80..88], &[0i16; 8]);
+
+    // Under V11, GuardFieldAcc, BivectorAcc, GramGraph, and Pillar A Bonds ALL fire on Rust!
+    assert!(
+        r11_ab.features_q10[80..86].iter().any(|&v| v > 0),
+        "GuardFieldAcc fires on Rust"
+    );
+    assert!(r11_ab.features_q10[86] > 0, "BivectorAcc pid fires on Rust");
+    assert!(
+        r11_ab.features_q10[154] > 0,
+        "cross-file orphan_xfile fires on Rust"
+    );
+    assert!(r11_ab.features_q10[157] > 0, "unused_add_def fires on Rust");
+    // Both `init_engine()` (0 -> 1) AND `dispatch` multiset ([1, 2] -> [2, 2], cancelling 2 and catching 1 -> 2) fire!
+    assert!(r11_ab.features_q10[159] > 0, "arity_break_sum > 0");
+    assert_eq!(
+        r11_ab.features_q10[161], 1024,
+        "arity_max_jump == 1.0 in Q10"
+    );
+    // `init_engine` signature changed in callee.rs AND caller.rs updated its call -> sig_unmatched == 0 in BOTH orders!
+    assert_eq!(
+        r11_ab.features_q10[162], 0,
+        "sig_unmatched == 0 when caller first"
+    );
+    assert_eq!(
+        r11_ba.features_q10[162], 0,
+        "sig_unmatched == 0 when callee first"
+    );
+    // All 16 Pillar A Bond features are 100% invariant to reversed diff file order!
+    assert_eq!(
+        &r11_ab.features_q10[152..168],
+        &r11_ba.features_q10[152..168]
+    );
 }

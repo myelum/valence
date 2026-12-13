@@ -101,7 +101,7 @@ struct DevLayerMeta {
 
 struct DevModel {
     int n_features;
-    int has_mlp, has_odt;
+    int has_mlp, has_odt, calib_mode;
     FusionQ16 fusion;
     CalibLut256 calib;
     const int16_t* mu_q10;
@@ -217,7 +217,7 @@ static ValenceHostModel load_valence1(const std::string& path) {
     }
     ValenceHostModel m;
     m.flags = r.read_le<uint32_t>();
-    if ((m.flags & ~7u) != 0) {
+    if ((m.flags & ~15u) != 0) {
         std::fprintf(stderr, "error: unknown VALENCE1 flags 0x%x\n", m.flags);
         std::exit(2);
     }
@@ -245,6 +245,13 @@ static ValenceHostModel load_valence1(const std::string& path) {
         std::exit(2);
     }
     for (int i = 0; i < 256; ++i) m.calib.lut_u16[i] = r.read_le<uint16_t>();
+    for (int i = 1; i < 256; ++i) {
+        if (m.calib.lut_u16[i - 1] > m.calib.lut_u16[i]) {
+            std::fprintf(stderr, "error: non-monotone calib lut at %d (%u > %u)\n",
+                         i, unsigned(m.calib.lut_u16[i - 1]), unsigned(m.calib.lut_u16[i]));
+            std::exit(2);
+        }
+    }
     m.has_mlp = (m.flags & 1u) != 0;
     m.has_odt = (m.flags & 2u) != 0;
     if (m.has_mlp) {
@@ -323,10 +330,51 @@ static ValenceHostModel load_valence1(const std::string& path) {
     return m;
 }
 
-__device__ __forceinline__ int32_t clamp_i32(int64_t v) {
+__host__ __device__ __forceinline__ int32_t clamp_i32(int64_t v) {
     if (v < (int64_t)INT32_MIN) return INT32_MIN;
     if (v > (int64_t)INT32_MAX) return INT32_MAX;
     return (int32_t)v;
+}
+
+__host__ __device__ __forceinline__ uint16_t calib_lookup_q16(
+    const CalibLut256& c, int32_t score_q16, int calib_mode
+) {
+    if (c.span_q16 <= 0) return c.lut_u16[128];
+    const int64_t lo = c.lo_q16;
+    const int64_t span = c.span_q16;
+    const int64_t hi = lo + span;
+    const int64_t s = score_q16;
+    if (calib_mode == 0) {
+        int64_t cl = (s < lo) ? lo : ((s > hi) ? hi : s);
+        int64_t idx = ((cl - lo) * 255LL) / span;
+        if (idx < 0) idx = 0;
+        if (idx > 255) idx = 255;
+        return c.lut_u16[idx];
+    }
+    const int64_t first = c.lut_u16[0];
+    const int64_t last = c.lut_u16[255];
+    const int64_t k = (span / 8LL) > 1LL ? (span / 8LL) : 1LL;
+    if (s >= hi) {
+        const int64_t cap = (last + 65535LL) / 2LL;
+        const int64_t d = s - hi;
+        return static_cast<uint16_t>(last + ((cap - last) * d) / (d + k));
+    }
+    if (s <= lo) {
+        const int64_t floor_v = first / 2LL;
+        const int64_t d = lo - s;
+        return static_cast<uint16_t>(first - ((first - floor_v) * d) / (d + k));
+    }
+    const int64_t num = (s - lo) * 255LL;
+    const int64_t idx = num / span;
+    const int64_t x0 = lo + (idx * span + 254LL) / 255LL;
+    const int64_t x1 = lo + ((idx + 1LL) * span + 254LL) / 255LL;
+    const int64_t dx = (x1 - x0) > 1LL ? (x1 - x0) : 1LL;
+    int64_t ds = s - x0;
+    if (ds < 0) ds = 0;
+    if (ds > dx) ds = dx;
+    const int64_t a = c.lut_u16[idx];
+    const int64_t b = c.lut_u16[idx + 1];
+    return static_cast<uint16_t>(a + ((b - a) * ds + (dx >> 1)) / dx);
 }
 
 // Fast 2-part split: exact for all i16 in [-16384, +16383] (standardized Q8 in [-2048,2047] & hidden [0,255]).
@@ -493,13 +541,7 @@ __global__ void valence_score_kernel(
     int64_t t_voc = ((0LL - (int64_t)m.fusion.voc_mu_q16) * (int64_t)m.fusion.voc_w_q16) >> 16;
     int32_t total_q16 = clamp_i32((int64_t)m.fusion.bias_q16 + t_mlp + t_odt + t_voc);
 
-    int64_t lo = m.calib.lo_q16;
-    int64_t hi = lo + (int64_t)m.calib.span_q16;
-    int64_t cl = (total_q16 < lo) ? lo : ((total_q16 > hi) ? hi : (int64_t)total_q16);
-    int64_t idx = ((cl - lo) * 255LL) / (int64_t)m.calib.span_q16;
-    if (idx < 0) idx = 0;
-    if (idx > 255) idx = 255;
-    uint16_t prob = m.calib.lut_u16[idx];
+    uint16_t prob = calib_lookup_q16(m.calib, total_q16, m.calib_mode);
 
     out[row] = ScoreRecord{mlp_raw, mlp_q16, odt_raw, odt_q16, total_q16, prob, uint8_t(prob >= 32768), 0};
 }
@@ -676,20 +718,29 @@ static T* upload_vec(const std::vector<T>& v) {
 
 int main(int argc, char** argv) {
     if (argc < 4) {
-        std::fprintf(stderr, "usage: valence_sm89 <model.valence1> <x_q10.i16> <n_rows> [--x-std <p>] [--out <p>] [--bench-iters N]\n");
+        std::fprintf(stderr, "usage: valence_sm89 <model.valence1> <x_q10.i16> <n_rows> [--calib step|interp] [--x-std <p>] [--out <p>] [--bench-iters N]\n");
         return 2;
     }
     std::string model_p = argv[1], xq_p = argv[2];
     int n_rows = parse_positive_int(argv[3], "n_rows", MAX_BATCH_ROWS);
     std::string xstd_p, out_p;
     int bench_iters = 50;
+    int calib_mode = 0;
     for (int i = 4; i < argc; i += 2) {
         if (i + 1 >= argc) {
             std::fprintf(stderr, "error: missing value for flag %s\n", argv[i]);
             return 2;
         }
         std::string fl = argv[i];
-        if (fl == "--x-std") xstd_p = argv[i + 1];
+        if (fl == "--calib") {
+            std::string cm = argv[i + 1];
+            if (cm == "step") calib_mode = 0;
+            else if (cm == "interp") calib_mode = 1;
+            else {
+                std::fprintf(stderr, "error: invalid --calib '%s' (expected 'step' or 'interp')\n", cm.c_str());
+                return 2;
+            }
+        } else if (fl == "--x-std") xstd_p = argv[i + 1];
         else if (fl == "--out") out_p = argv[i + 1];
         else if (fl == "--bench-iters") bench_iters = parse_positive_int(argv[i + 1], "--bench-iters", 100000);
         else {
@@ -714,6 +765,7 @@ int main(int argc, char** argv) {
     dm.n_features = hm.n_features;
     dm.has_mlp = hm.has_mlp ? 1 : 0;
     dm.has_odt = hm.has_odt ? 1 : 0;
+    dm.calib_mode = calib_mode;
     dm.fusion = hm.fusion;
     dm.calib = hm.calib;
     std::vector<void*> allocs;

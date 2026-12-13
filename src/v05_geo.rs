@@ -7,11 +7,14 @@
 use std::collections::BTreeSet;
 
 use crate::full184::{
-    BivectorAcc, GuardFieldAcc, WaveChannelPair, div_round_q10, is_v05_guard_tok,
+    BivectorAcc, GuardFieldAcc, V05_GUARD_TOKENS, WaveChannelPair, div_round_q10, is_v05_guard_tok,
+};
+use crate::lang::{
+    FeatureSet, LangId, char_literal_end, classify_file, is_comment_line, is_import_line,
+    is_lang_guard, is_lang_keyword,
 };
 use crate::math::{fnv64_mix, fnv64_pair, shannon_entropy_q12};
-use crate::scan::FileRole;
-use crate::scan::{JAVA_KEYWORDS, classify_role, parse_git_b_path};
+use crate::scan::{FileRole, JAVA_KEYWORDS, parse_git_b_path};
 use crate::stats::{TRUNC_LINE_BYTES, TRUNC_TOTAL_LINES, slog1p_u64_q10, truncate_utf8};
 
 const MAX_V05_DIFF_LINES: u32 = 4_000;
@@ -53,15 +56,47 @@ impl KwCounts {
         self.counts[slot + usize::from(!is_add)] += 1;
     }
 
-    fn bump_prod_kw(&mut self, tok: &str, is_add: bool) {
+    fn bump_prod_kw(&mut self, tok: &str, lang: LangId, fs: FeatureSet, is_add: bool) {
+        if fs == FeatureSet::V10 || lang == LangId::Java {
+            let slot = match tok {
+                "if" | "else" => 0,
+                "null" => 2,
+                "try" | "catch" | "finally" | "throw" | "throws" => 4,
+                "synchronized" | "volatile" | "lock" | "unlock" => 6,
+                "return" | "break" | "continue" => 8,
+                "for" | "while" | "switch" | "case" => 10,
+                "new" => 12,
+                _ => return,
+            };
+            self.bump(slot, is_add);
+            return;
+        }
         let slot = match tok {
-            "if" | "else" => 0,
-            "null" => 2,
-            "try" | "catch" | "finally" | "throw" | "throws" => 4,
-            "synchronized" | "volatile" | "lock" | "unlock" => 6,
-            "return" | "break" | "continue" => 8,
-            "for" | "while" | "switch" | "case" => 10,
-            "new" => 12,
+            "if" | "else" | "elif" | "match" | "select" | "assert" | "assert_eq"
+            | "debug_assert" => 0,
+            "null" | "None" | "nil" | "undefined" | "NULL" | "nullptr" => 2,
+            "try" | "catch" | "finally" | "throw" | "throws" | "except" | "raise" | "panic"
+            | "recover" | "unwrap" | "expect" | "Err" | "errno" | "goto" => 4,
+            "synchronized"
+            | "volatile"
+            | "lock"
+            | "unlock"
+            | "unsafe"
+            | "Mutex"
+            | "RwLock"
+            | "RWMutex"
+            | "defer"
+            | "with"
+            | "go"
+            | "async"
+            | "await"
+            | "pthread_mutex_lock"
+            | "pthread_mutex_unlock"
+            | "uv_mutex_lock"
+            | "uv_mutex_unlock" => 6,
+            "return" | "break" | "continue" | "yield" | "fallthrough" => 8,
+            "for" | "while" | "loop" | "switch" | "case" => 10,
+            "new" | "make" | "Box" | "malloc" | "calloc" | "realloc" | "free" => 12,
             _ => return,
         };
         self.bump(slot, is_add);
@@ -70,6 +105,7 @@ impl KwCounts {
 
 #[derive(Default)]
 struct V05State {
+    fs: FeatureSet,
     role_la: [u64; 5],
     role_ld: [u64; 5],
     role_f: [u64; 5],
@@ -93,6 +129,7 @@ struct V05State {
     pl_ch: WaveChannelPair,
     g_ch: WaveChannelPair,
     cur_role: Option<FileRole>,
+    cur_lang: LangId,
     cur_is_new: bool,
     cur_la: u64,
     cur_ld: u64,
@@ -129,10 +166,11 @@ impl V05State {
     fn open_file(&mut self, line: &str) {
         self.flush_file();
         let bpath = parse_git_b_path(line);
-        let role = classify_role(&bpath).0;
-        self.cur_role = Some(role);
+        let (info, _) = classify_file(&bpath, self.fs);
+        self.cur_role = Some(info.role);
+        self.cur_lang = info.lang;
         (self.cur_is_new, self.cur_la, self.cur_ld) = (false, 0, 0);
-        self.role_f[role as usize] += 1;
+        self.role_f[info.role as usize] += 1;
         let dir = bpath.rfind('/').map_or("", |sl| &bpath[..sl]);
         self.dirs.insert(dir.to_owned());
         self.pid_ch.clear();
@@ -149,21 +187,56 @@ impl V05State {
                 i += 1;
                 continue;
             }
+            if self.fs == FeatureSet::V11 && self.cur_lang != LangId::Java {
+                if c == b'/' && bytes.get(i + 1) == Some(&b'/') {
+                    break;
+                }
+                if c == b'#' && self.cur_lang == LangId::Python {
+                    break;
+                }
+                if c == b'"'
+                    || c == b'`'
+                    || (c == b'\'' && matches!(self.cur_lang, LangId::Python | LangId::TsJs))
+                {
+                    i += 1;
+                    while i < bytes.len() && bytes[i] != c {
+                        i += 1 + usize::from(bytes[i] == b'\\' && i + 1 < bytes.len());
+                    }
+                    i = (i + 1).min(bytes.len());
+                    continue;
+                }
+                if c == b'\''
+                    && let Some(next_i) = char_literal_end(bytes, i)
+                {
+                    i = next_i;
+                    continue;
+                }
+            }
             if c.is_ascii_alphabetic() || c == b'_' {
                 let mut j = i + 1;
                 while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
                     j += 1;
                 }
                 let tok = &body[i..j];
-                if tok.len() >= 3 && JAVA_KEYWORDS.binary_search(&tok).is_err() {
+                let is_kw = if self.fs == FeatureSet::V10 || self.cur_lang == LangId::Java {
+                    JAVA_KEYWORDS.binary_search(&tok).is_ok()
+                } else {
+                    is_lang_keyword(tok, self.cur_lang, self.fs)
+                };
+                if tok.len() >= 3 && !is_kw {
                     self.pid_ch
                         .insert(is_add, (fnv64_mix(tok.as_bytes()) & 0x3FFF) as u16);
                 }
-                if is_v05_guard_tok(tok) {
+                let is_guard = if self.fs == FeatureSet::V10 || self.cur_lang == LangId::Java {
+                    is_v05_guard_tok(tok)
+                } else {
+                    is_lang_guard(tok, self.cur_lang, self.fs, V05_GUARD_TOKENS)
+                };
+                if is_guard {
                     self.g_ch
                         .insert(is_add, (fnv64_pair(b"G", tok.as_bytes()) & 0x3FFF) as u16);
                 }
-                self.kw.bump_prod_kw(tok, is_add);
+                self.kw.bump_prod_kw(tok, self.cur_lang, self.fs, is_add);
                 i = j;
             } else if c.is_ascii_digit() {
                 i += 1;
@@ -171,6 +244,24 @@ impl V05State {
                     i += 1;
                 }
             } else {
+                if self.fs == FeatureSet::V11 && c == b'?' {
+                    let next = bytes.get(i + 1).copied();
+                    if self.cur_lang == LangId::TsJs && matches!(next, Some(b'.' | b'?')) {
+                        let tag: &[u8] = if next == Some(b'.') { b"?." } else { b"??" };
+                        self.g_ch
+                            .insert(is_add, (fnv64_pair(b"G", tag) & 0x3FFF) as u16);
+                        self.kw.bump(if next == Some(b'?') { 2 } else { 0 }, is_add);
+                        i += 2;
+                        continue;
+                    }
+                    if self.cur_lang == LangId::Rust {
+                        self.g_ch
+                            .insert(is_add, (fnv64_pair(b"G", b"?") & 0x3FFF) as u16);
+                        self.kw.bump(4, is_add);
+                        i += 1;
+                        continue;
+                    }
+                }
                 let step = usize::from(
                     i + 1 < bytes.len()
                         && matches!(
@@ -243,11 +334,8 @@ impl V05State {
         if trimmed.is_empty() {
             return;
         }
-        let is_cmt = trimmed.starts_with("//")
-            || trimmed.starts_with("/*")
-            || trimmed.starts_with("*/")
-            || trimmed.starts_with('*');
-        let is_imp = trimmed.starts_with("import ") || trimmed.starts_with("package ");
+        let is_cmt = is_comment_line(trimmed, self.cur_lang, self.fs);
+        let is_imp = is_import_line(trimmed, self.cur_lang, self.fs);
         if matches!(role, FileRole::ProdJava | FileRole::TestJava) {
             if is_cmt {
                 self.kw.bump(14, is_add);
@@ -337,8 +425,11 @@ impl V05State {
 }
 
 /// Extracts `core_geo28` (`[0..28]`) and `extra_geo32` (`[56..88]`) in pure integer `Q10`.
-pub(crate) fn extract_v05_geo(diff: &str) -> V05GeoOut {
-    let mut st = V05State::default();
+pub(crate) fn extract_v05_geo_with_featureset(diff: &str, fs: FeatureSet) -> V05GeoOut {
+    let mut st = V05State {
+        fs,
+        ..V05State::default()
+    };
     let sb = diff.as_bytes();
     let (mut pos, mut total_lines) = (0usize, 0u32);
     while pos < sb.len() {

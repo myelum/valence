@@ -1,4 +1,4 @@
-//! Embedded frozen VALENCE v1.0 weight blobs, lazy cached decoding, and zero-dep SHA-256 verification.
+//! Embedded frozen VALENCE v1.0 and v1.1 Polyglot weight blobs, lazy cached decoding, and zero-dep SHA-256 verification.
 
 use std::sync::OnceLock;
 
@@ -14,6 +14,14 @@ pub const SMALL_WEIGHTS_BYTES: &[u8] =
 pub const NANO_WEIGHTS_BYTES: &[u8] =
     include_bytes!("../weights/valence_nano_7kb_fulldev9.valence1");
 
+/// VALENCE v1.1 Polyglot Small (51.6 KiB, MLP 184x32 ReLU2 + 512x6 ODT, `FLAG_FEATSET_V11`) binary blob.
+pub const SMALL_V11_WEIGHTS_BYTES: &[u8] =
+    include_bytes!("../weights/valence_v11_polyglot_small.valence1");
+
+/// VALENCE v1.1 Polyglot Nano (7.6 KiB, MLP 184x32 ReLU2, `FLAG_FEATSET_V11`) binary blob.
+pub const NANO_V11_WEIGHTS_BYTES: &[u8] =
+    include_bytes!("../weights/valence_v11_polyglot_nano.valence1");
+
 /// Expected lowercase hex SHA-256 of [`SMALL_WEIGHTS_BYTES`].
 pub const SMALL_WEIGHTS_SHA256: &str =
     "12282c4da2e75a29b43f193c82ed93b0d188cd775ea90e5894ff1272af38424e";
@@ -22,8 +30,18 @@ pub const SMALL_WEIGHTS_SHA256: &str =
 pub const NANO_WEIGHTS_SHA256: &str =
     "caa302e6977ed28ee5bd32b121a38c83cefbba7f368c7e22516bca3bf4b1fd8f";
 
+/// Expected lowercase hex SHA-256 of [`SMALL_V11_WEIGHTS_BYTES`].
+pub const SMALL_V11_WEIGHTS_SHA256: &str =
+    "d7b6cfd596fed1733915f43ae9076ae6d7be9e3e8b86384cb0651b521373ed71";
+
+/// Expected lowercase hex SHA-256 of [`NANO_V11_WEIGHTS_SHA256`].
+pub const NANO_V11_WEIGHTS_SHA256: &str =
+    "7a1077314ef8e21c3395b359ca16bfb34dd3cb1636384ef0c188e2dae2917c4d";
+
 static SMALL_MODEL: OnceLock<Result<ValenceModel, ValenceError>> = OnceLock::new();
 static NANO_MODEL: OnceLock<Result<ValenceModel, ValenceError>> = OnceLock::new();
+static SMALL_V11_MODEL: OnceLock<Result<ValenceModel, ValenceError>> = OnceLock::new();
+static NANO_V11_MODEL: OnceLock<Result<ValenceModel, ValenceError>> = OnceLock::new();
 
 /// Returns the raw embedded `.valence1` bytes for `profile`.
 #[must_use]
@@ -31,6 +49,8 @@ pub const fn embedded_weight_bytes(profile: ValenceProfile) -> &'static [u8] {
     match profile {
         ValenceProfile::Small => SMALL_WEIGHTS_BYTES,
         ValenceProfile::Nano => NANO_WEIGHTS_BYTES,
+        ValenceProfile::SmallV11 => SMALL_V11_WEIGHTS_BYTES,
+        ValenceProfile::NanoV11 => NANO_V11_WEIGHTS_BYTES,
     }
 }
 
@@ -40,6 +60,8 @@ pub const fn expected_weight_sha256(profile: ValenceProfile) -> &'static str {
     match profile {
         ValenceProfile::Small => SMALL_WEIGHTS_SHA256,
         ValenceProfile::Nano => NANO_WEIGHTS_SHA256,
+        ValenceProfile::SmallV11 => SMALL_V11_WEIGHTS_SHA256,
+        ValenceProfile::NanoV11 => NANO_V11_WEIGHTS_SHA256,
     }
 }
 
@@ -48,6 +70,8 @@ pub fn embedded_model(profile: ValenceProfile) -> Result<&'static ValenceModel, 
     let slot = match profile {
         ValenceProfile::Small => &SMALL_MODEL,
         ValenceProfile::Nano => &NANO_MODEL,
+        ValenceProfile::SmallV11 => &SMALL_V11_MODEL,
+        ValenceProfile::NanoV11 => &NANO_V11_MODEL,
     };
     let res = slot.get_or_init(|| decode_model(embedded_weight_bytes(profile)));
     res.as_ref().map_err(Clone::clone)

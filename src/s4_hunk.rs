@@ -4,14 +4,14 @@
 //! with zero floating-point math, zero `unsafe`, and zero RNG.
 
 use crate::full184::{div_round_q12, log1p_q12_to_q10, slog1p_half_q10, slog1p_half_u64_q10};
+use crate::lang::{FeatureSet, LangId, classify_file};
 use crate::math::log1p_count_q12;
 use crate::s4_atoms::{
     HunkLines, S4Atom, analyze_hunk_image, is_ident_cont, is_ident_start, is_ignorable_line,
-    is_lock_acq, is_lock_rel, parse_hunk_start_c, tokenize_line_atoms, trim_s4,
+    is_lock_acq_for_lang, is_lock_rel_for_lang, parse_hunk_start_c, tokenize_line_atoms, trim_s4,
 };
 use crate::s4_exact::S4ExactAccum;
-use crate::scan::FileRole;
-use crate::scan::{classify_role, parse_git_b_path};
+use crate::scan::{FileRole, parse_git_b_path};
 use crate::stats::{TRUNC_LINE_BYTES, slog1p_i64_q10, slog1p_u64_q10, truncate_utf8};
 
 const MAX_S4_DIFF_LINES: u32 = 4_000;
@@ -74,24 +74,37 @@ impl HunkPhysics {
         &mut self,
         lines: &[&str],
         sgn: i64,
+        ctx: (LangId, FeatureSet),
         dq: &mut [i64; 6],
         lhs_set: &mut Vec<u64>,
         atoms: &mut Vec<S4Atom>,
     ) {
+        let (lang, fs) = ctx;
         for &sv in lines {
             if sv.contains("TODO") || sv.contains("FIXME") {
                 self.cf_todo_delta += sgn;
             }
-            if sgn < 0 && (sv.contains("finally") || sv.contains(".close(")) {
+            let fin_hit = sv.contains("finally")
+                || sv.contains(".close(")
+                || (fs == FeatureSet::V11
+                    && lang != LangId::Java
+                    && (sv.contains("defer ") || sv.contains("free(")));
+            if sgn < 0 && fin_hit {
                 self.cf_fin_del += 1;
             }
             let bytes = sv.as_bytes();
             if let Some(eq) = sv.find('=')
                 && eq > 0
                 && bytes.get(eq + 1) != Some(&b'=')
+                && (fs == FeatureSet::V10 || bytes.get(eq + 1) != Some(&b'>'))
                 && !matches!(bytes[eq - 1], b'!' | b'<' | b'>')
             {
-                tokenize_line_atoms(&sv[..eq], atoms);
+                let lhs_end = if fs == FeatureSet::V11 && bytes[eq - 1] == b':' {
+                    eq - 1
+                } else {
+                    eq
+                };
+                tokenize_line_atoms(&sv[..lhs_end], lang, fs, atoms);
                 if let Some(last) = atoms.last()
                     && last.is_ident
                     && !last.is_kw
@@ -100,7 +113,7 @@ impl HunkPhysics {
                     lhs_set.push(last.hash);
                 }
             }
-            tokenize_line_atoms(sv, atoms);
+            tokenize_line_atoms(sv, lang, fs, atoms);
             for a in atoms.iter() {
                 match a.cls {
                     1 => dq[0] += sgn,
@@ -117,13 +130,17 @@ impl HunkPhysics {
                         j += 1;
                     }
                     let t = &sv[i..j];
-                    if is_lock_acq(t) {
+                    if is_lock_acq_for_lang(t, lang, fs) {
                         dq[2] += sgn;
                     }
-                    if is_lock_rel(t) {
+                    if is_lock_rel_for_lang(t, lang, fs) {
                         dq[3] += sgn;
                     }
-                    if matches!(t, "if" | "else" | "for" | "while" | "case" | "catch") {
+                    let is_branch = matches!(t, "if" | "else" | "for" | "while" | "case" | "catch")
+                        || (fs == FeatureSet::V11
+                            && lang != LangId::Java
+                            && matches!(t, "elif" | "match" | "select" | "loop" | "except"));
+                    if is_branch {
                         dq[4] += sgn;
                     }
                     i = j;
@@ -136,19 +153,32 @@ impl HunkPhysics {
 
     fn flush_hunk(
         &mut self,
-        cur_start_c: u32,
-        h_la: u32,
-        h_ld: u32,
+        hunk_meta: (u32, u32, u32),
+        ctx: (LangId, FeatureSet),
         bufs: &HunkLines<'_>,
         scratch: &mut HunkScratch,
     ) {
+        let (cur_start_c, h_la, h_ld) = hunk_meta;
+        let (lang, fs) = ctx;
         if h_la == 0 && h_ld == 0 {
             return;
         }
         self.tot_hunks += 1;
         self.min_start_c = self.min_start_c.min(cur_start_c);
-        let pre = analyze_hunk_image(&bufs.pre, &mut scratch.atoms, &mut scratch.guarded);
-        let post = analyze_hunk_image(&bufs.post, &mut scratch.atoms, &mut scratch.guarded);
+        let pre = analyze_hunk_image(
+            &bufs.pre,
+            lang,
+            fs,
+            &mut scratch.atoms,
+            &mut scratch.guarded,
+        );
+        let post = analyze_hunk_image(
+            &bufs.post,
+            lang,
+            fs,
+            &mut scratch.atoms,
+            &mut scratch.guarded,
+        );
         self.cf_swallow_delta += post.catch_swallow - pre.catch_swallow;
         self.cf_ung_deref_delta += post.unguarded_deref - pre.unguarded_deref;
         let (dij, djk, dki) = (
@@ -173,6 +203,7 @@ impl HunkPhysics {
         self.tally_charge(
             &bufs.add,
             1,
+            ctx,
             &mut dq,
             &mut scratch.add_lhs,
             &mut scratch.atoms,
@@ -180,6 +211,7 @@ impl HunkPhysics {
         self.tally_charge(
             &bufs.del,
             -1,
+            ctx,
             &mut dq,
             &mut scratch.del_lhs,
             &mut scratch.atoms,
@@ -195,7 +227,7 @@ impl HunkPhysics {
             .saturating_add((dq[2] - dq[3]).unsigned_abs());
         if !scratch.del_lhs.is_empty() {
             for &sv in &bufs.ctx {
-                tokenize_line_atoms(sv, &mut scratch.atoms);
+                tokenize_line_atoms(sv, lang, fs, &mut scratch.atoms);
                 let hit = scratch.atoms.iter().any(|a| {
                     a.is_ident
                         && scratch.del_lhs.contains(&a.hash)
@@ -343,21 +375,51 @@ fn push_hunk_body<'a>(
     None
 }
 
+fn close_active_hunk(
+    phys: &mut HunkPhysics,
+    in_hunk: &mut bool,
+    counts: &mut (u32, u32, u32),
+    ctx: (LangId, FeatureSet),
+    bufs: &mut HunkLines<'_>,
+    scratch: &mut HunkScratch,
+) {
+    if *in_hunk {
+        phys.flush_hunk(*counts, ctx, bufs, scratch);
+        bufs.clear();
+        (*in_hunk, counts.1, counts.2) = (false, 0, 0);
+    }
+}
+
+fn finalize_s4_out(exact: S4ExactAccum, phys: &HunkPhysics, trunc: u8) -> S4Out {
+    let (s15_exact28, head12) = exact.finalize_q10();
+    let (mid16, struct_hi36) = phys.finalize_tail_q10();
+    let mut struct_lo28 = [0i16; 28];
+    struct_lo28[0..12].copy_from_slice(&head12);
+    struct_lo28[12..28].copy_from_slice(&mid16);
+    S4Out {
+        s15_exact28,
+        struct_lo28,
+        struct_hi36,
+        truncated_flags: trunc,
+    }
+}
+
 /// Runs the unified deterministic Stage-4 pass (`s15[:,1,:]` + `struct_s4[0..28,40..76]`).
-pub(crate) fn extract_s4(diff: &str) -> S4Out {
-    let mut exact = S4ExactAccum::default();
-    let mut phys = HunkPhysics::new();
-    let mut bufs = HunkLines::default();
+pub(crate) fn extract_s4_with_featureset(diff: &str, fs: FeatureSet) -> S4Out {
+    let (mut exact, mut phys, mut bufs) = (
+        S4ExactAccum::default(),
+        HunkPhysics::new(),
+        HunkLines::default(),
+    );
     let mut scratch = HunkScratch {
         atoms: Vec::with_capacity(48),
         ..HunkScratch::default()
     };
-    let (mut in_file, mut in_hunk, mut cur_role) = (false, false, FileRole::OtherCode);
-    let (mut cur_start_c, mut h_la, mut h_ld, mut seen_lines, mut trunc) =
-        (0u32, 0u32, 0u32, 0u32, 0u8);
+    let (mut in_file, mut in_hunk, mut cur_role, mut cur_lang) =
+        (false, false, FileRole::OtherCode, LangId::Other);
+    let (mut counts, mut seen_lines, mut trunc) = ((0u32, 0u32, 0u32), 0u32, 0u8);
 
-    let sb = diff.as_bytes();
-    let mut pos = 0usize;
+    let (sb, mut pos) = (diff.as_bytes(), 0usize);
     while pos < sb.len() {
         let (end, next) = match sb[pos..].iter().position(|&b| b == b'\n') {
             Some(rel) => (pos + rel, pos + rel + 1),
@@ -366,30 +428,36 @@ pub(crate) fn extract_s4(diff: &str) -> S4Out {
         let line = &diff[pos..end];
         pos = next;
         if line.starts_with("diff --git ") {
-            if in_hunk {
-                phys.flush_hunk(cur_start_c, h_la, h_ld, &bufs, &mut scratch);
-                bufs.clear();
-                (in_hunk, h_la, h_ld) = (false, 0, 0);
-            }
+            close_active_hunk(
+                &mut phys,
+                &mut in_hunk,
+                &mut counts,
+                (cur_lang, fs),
+                &mut bufs,
+                &mut scratch,
+            );
             if in_file {
                 phys.flush_file();
                 exact.flush_file(&mut trunc);
             }
             in_file = true;
-            cur_role = classify_role(&parse_git_b_path(line)).0;
+            let (info, _) = classify_file(&parse_git_b_path(line), fs);
+            (cur_role, cur_lang) = (info.role, info.lang);
             continue;
         }
         if !in_file || is_s4_skip_header(line) {
             continue;
         }
         if line.starts_with("@@") {
-            if in_hunk {
-                phys.flush_hunk(cur_start_c, h_la, h_ld, &bufs, &mut scratch);
-                bufs.clear();
-                (h_la, h_ld) = (0, 0);
-            }
-            in_hunk = true;
-            cur_start_c = parse_hunk_start_c(line);
+            close_active_hunk(
+                &mut phys,
+                &mut in_hunk,
+                &mut counts,
+                (cur_lang, fs),
+                &mut bufs,
+                &mut scratch,
+            );
+            (in_hunk, counts.0) = (true, parse_hunk_start_c(line));
             continue;
         }
         if !in_hunk || line.is_empty() {
@@ -406,36 +474,35 @@ pub(crate) fn extract_s4(diff: &str) -> S4Out {
         } else {
             raw_body
         };
-        if let Some(is_add) =
-            push_hunk_body(line.as_bytes()[0], body, &mut bufs, &mut h_la, &mut h_ld)
-        {
+        if let Some(is_add) = push_hunk_body(
+            line.as_bytes()[0],
+            body,
+            &mut bufs,
+            &mut counts.1,
+            &mut counts.2,
+        ) {
             let trimmed = trim_s4(body);
             exact.record_changed_line(
-                cur_role,
+                (cur_role, cur_lang, fs),
                 is_add,
                 body,
                 trimmed,
-                is_ignorable_line(trimmed),
+                is_ignorable_line(trimmed, cur_lang, fs),
                 &mut trunc,
             );
         }
     }
-    if in_hunk {
-        phys.flush_hunk(cur_start_c, h_la, h_ld, &bufs, &mut scratch);
-    }
+    close_active_hunk(
+        &mut phys,
+        &mut in_hunk,
+        &mut counts,
+        (cur_lang, fs),
+        &mut bufs,
+        &mut scratch,
+    );
     if in_file {
         phys.flush_file();
         exact.flush_file(&mut trunc);
     }
-    let (s15_exact28, head12) = exact.finalize_q10();
-    let (mid16, struct_hi36) = phys.finalize_tail_q10();
-    let mut struct_lo28 = [0i16; 28];
-    struct_lo28[0..12].copy_from_slice(&head12);
-    struct_lo28[12..28].copy_from_slice(&mid16);
-    S4Out {
-        s15_exact28,
-        struct_lo28,
-        struct_hi36,
-        truncated_flags: trunc,
-    }
+    finalize_s4_out(exact, &phys, trunc)
 }

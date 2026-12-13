@@ -5,6 +5,9 @@
 
 use std::cmp::Ordering;
 
+use crate::lang::{
+    FeatureSet, LangId, char_literal_end, is_comment_line, is_import_line, is_lang_keyword,
+};
 use crate::math::{fnv64_mix, fnv64_pair};
 use crate::scan::JAVA_KEYWORDS;
 use crate::stats::MAX_DISTINCT_KEYS;
@@ -59,19 +62,50 @@ pub(crate) fn is_lock_rel(tok: &str) -> bool {
 }
 
 #[inline]
+pub(crate) fn is_lock_acq_for_lang(tok: &str, lang: LangId, fs: FeatureSet) -> bool {
+    if fs == FeatureSet::V10 || lang == LangId::Java {
+        return is_lock_acq(tok);
+    }
+    is_lock_acq(tok)
+        || matches!(
+            tok,
+            "RLock"
+                | "Lock"
+                | "try_lock"
+                | "pthread_mutex_lock"
+                | "pthread_mutex_trylock"
+                | "mtx_lock"
+                | "uv_mutex_lock"
+        )
+}
+
+#[inline]
+pub(crate) fn is_lock_rel_for_lang(tok: &str, lang: LangId, fs: FeatureSet) -> bool {
+    if fs == FeatureSet::V10 || lang == LangId::Java {
+        return is_lock_rel(tok);
+    }
+    is_lock_rel(tok)
+        || matches!(
+            tok,
+            "RUnlock"
+                | "Unlock"
+                | "defer"
+                | "pthread_mutex_unlock"
+                | "mtx_unlock"
+                | "uv_mutex_unlock"
+                | "free"
+                | "fclose"
+        )
+}
+
+#[inline]
 pub(crate) fn trim_s4(s: &str) -> &str {
     s.trim_matches([' ', '\t', '\r'])
 }
 
 #[inline]
-pub(crate) fn is_ignorable_line(t: &str) -> bool {
-    t.len() < 4
-        || t.starts_with("//")
-        || t.starts_with("/*")
-        || t.starts_with('*')
-        || t.starts_with("*/")
-        || t.starts_with("import ")
-        || t.starts_with("package ")
+pub(crate) fn is_ignorable_line(t: &str, lang: LangId, fs: FeatureSet) -> bool {
+    t.len() < 4 || is_comment_line(t, lang, fs) || is_import_line(t, lang, fs)
 }
 
 pub(crate) fn parse_hunk_start_c(line: &str) -> u32 {
@@ -156,21 +190,64 @@ impl HunkLines<'_> {
     }
 }
 
-fn classify_ident_cls(tok: &str, prev_dot: bool, next_byte: Option<u8>) -> u8 {
+fn classify_ident_cls(
+    tok: &str,
+    lang: LangId,
+    fs: FeatureSet,
+    prev_dot: bool,
+    next_byte: Option<u8>,
+) -> u8 {
+    let poly = fs == FeatureSet::V11 && lang != LangId::Java;
     if matches!(
         tok,
         "if" | "else" | "null" | "assert" | "Objects" | "Preconditions" | "Optional"
-    ) {
+    ) || (poly
+        && matches!(
+            tok,
+            "elif"
+                | "match"
+                | "select"
+                | "None"
+                | "Some"
+                | "Ok"
+                | "nil"
+                | "undefined"
+                | "NULL"
+                | "nullptr"
+                | "assert_eq"
+                | "debug_assert"
+                | "isinstance"
+                | "hasattr"
+                | "is_some"
+                | "is_none"
+                | "is_ok"
+                | "is_err"
+        ))
+    {
         0
-    } else if is_lock_acq(tok)
-        || is_lock_rel(tok)
+    } else if is_lock_acq_for_lang(tok, lang, fs)
+        || is_lock_rel_for_lang(tok, lang, fs)
         || matches!(tok, "volatile" | "Lock" | "ReentrantLock")
+        || (poly && matches!(tok, "Mutex" | "RwLock" | "RWMutex" | "unsafe" | "with"))
     {
         2
     } else if matches!(
         tok,
         "try" | "catch" | "throw" | "throws" | "Exception" | "Throwable"
-    ) {
+    ) || (poly
+        && matches!(
+            tok,
+            "except"
+                | "raise"
+                | "panic"
+                | "recover"
+                | "unwrap"
+                | "expect"
+                | "Err"
+                | "Error"
+                | "errno"
+        ))
+    {
         3
     } else if prev_dot || matches!(next_byte, Some(b'(' | b'[')) {
         1
@@ -179,45 +256,72 @@ fn classify_ident_cls(tok: &str, prev_dot: bool, next_byte: Option<u8>) -> u8 {
     }
 }
 
-/// Tokenizes a single line into up to 48 Stage-4 structural atoms (exact match to `extract_stage4.cpp`).
-pub(crate) fn tokenize_line_atoms(line: &str, out: &mut Vec<S4Atom>) {
+fn try_scan_s4_quoted(bytes: &[u8], i: usize, lang: LangId, fs: FeatureSet) -> Option<usize> {
+    let c = bytes[i];
+    let n = bytes.len();
+    let full_quote = if fs == FeatureSet::V10 || lang == LangId::Java {
+        c == b'"' || c == b'\''
+    } else if c == b'"'
+        || c == b'`'
+        || (c == b'\'' && matches!(lang, LangId::Python | LangId::TsJs))
+    {
+        true
+    } else if c == b'\'' {
+        return char_literal_end(bytes, i);
+    } else {
+        return None;
+    };
+    if !full_quote {
+        return None;
+    }
+    let mut j = i + 1;
+    while j < n {
+        if bytes[j] == b'\\' && j + 1 < n {
+            j += 2;
+            continue;
+        }
+        let done = bytes[j] == c;
+        j += 1;
+        if done {
+            break;
+        }
+    }
+    Some(j)
+}
+
+/// Tokenizes a single line into up to 48 Stage-4 structural atoms.
+pub(crate) fn tokenize_line_atoms(line: &str, lang: LangId, fs: FeatureSet, out: &mut Vec<S4Atom>) {
     out.clear();
     let bytes = line.as_bytes();
     let n = bytes.len();
     let (mut i, mut prev_dot) = (0usize, false);
     while i < n && out.len() < 48 {
         let c = bytes[i];
-        if c == b'/' && i + 1 < n && bytes[i + 1] == b'/' {
+        if (c == b'/' && i + 1 < n && bytes[i + 1] == b'/')
+            || (fs == FeatureSet::V11 && lang == LangId::Python && c == b'#')
+        {
             break;
         }
-        if c == b'"' || c == b'\'' {
-            i += 1;
-            while i < n {
-                if bytes[i] == b'\\' && i + 1 < n {
-                    i += 2;
-                    continue;
-                }
-                let done = bytes[i] == c;
-                i += 1;
-                if done {
-                    break;
-                }
-            }
+        if let Some(end_i) = try_scan_s4_quoted(bytes, i, lang, fs) {
             out.push(S4Atom {
                 hash: fnv64_mix(b"STR_LIT"),
                 cls: 5,
                 is_ident: false,
                 is_kw: true,
             });
-            prev_dot = false;
+            (prev_dot, i) = (false, end_i);
         } else if is_ident_start(c) {
             let mut j = i + 1;
             while j < n && is_ident_cont(bytes[j]) {
                 j += 1;
             }
             let tok = &line[i..j];
-            let is_kw = JAVA_KEYWORDS.binary_search(&tok).is_ok();
-            let cls = classify_ident_cls(tok, prev_dot, bytes.get(j).copied());
+            let is_kw = if fs == FeatureSet::V10 || lang == LangId::Java {
+                JAVA_KEYWORDS.binary_search(&tok).is_ok()
+            } else {
+                is_lang_keyword(tok, lang, fs)
+            };
+            let cls = classify_ident_cls(tok, lang, fs, prev_dot, bytes.get(j).copied());
             out.push(S4Atom {
                 hash: fnv64_pair(b"T", tok.as_bytes()),
                 cls,
@@ -281,7 +385,18 @@ pub(crate) struct ImageStats {
     pub cls_bi: [i64; 25],
 }
 
-fn is_catch_swallow(lines: &[&str], li: usize, sv: &str) -> bool {
+fn is_catch_swallow(lines: &[&str], li: usize, sv: &str, lang: LangId, fs: FeatureSet) -> bool {
+    if fs == FeatureSet::V11
+        && lang == LangId::Python
+        && sv.starts_with("except")
+        && sv.ends_with(':')
+    {
+        if li + 1 >= lines.len() {
+            return false;
+        }
+        let nx = trim_s4(lines[li + 1]);
+        return nx == "pass" || nx == "..." || nx.starts_with('#');
+    }
     if !sv.contains("catch") || !sv.contains('(') {
         return false;
     }
@@ -300,9 +415,38 @@ fn is_catch_swallow(lines: &[&str], li: usize, sv: &str) -> bool {
     swallow_body && (li + 2 >= lines.len() || trim_s4(lines[li + 2]) == "}" || nx == "}")
 }
 
+fn line_establishes_null_guard(sv: &str, lang: LangId, fs: FeatureSet) -> bool {
+    if fs == FeatureSet::V10 || lang == LangId::Java {
+        return sv.contains("null") && (sv.contains("if") || sv.contains('?'));
+    }
+    match lang {
+        LangId::Rust => {
+            (sv.contains("if let Some") || sv.contains("if let Ok"))
+                || ((sv.contains("is_some") || sv.contains("is_none") || sv.contains("None"))
+                    && (sv.contains("if") || sv.contains("match")))
+        }
+        LangId::Python => sv.contains("None") && (sv.contains("if") || sv.contains("elif")),
+        LangId::Go => sv.contains("nil") && sv.contains("if"),
+        LangId::TsJs => {
+            (sv.contains("null") || sv.contains("undefined"))
+                && (sv.contains("if") || sv.contains('?'))
+                || sv.contains("?.")
+        }
+        LangId::CCpp => {
+            (sv.contains("NULL") || sv.contains("nullptr"))
+                && (sv.contains("if") || sv.contains('?'))
+        }
+        LangId::Java | LangId::Other => {
+            sv.contains("null") && (sv.contains("if") || sv.contains('?'))
+        }
+    }
+}
+
 /// Analyzes a pre-image or post-image hunk slice into exact integer structural statistics.
 pub(crate) fn analyze_hunk_image(
     lines: &[&str],
+    lang: LangId,
+    fs: FeatureSet,
     atoms: &mut Vec<S4Atom>,
     guarded: &mut Vec<u64>,
 ) -> ImageStats {
@@ -315,11 +459,11 @@ pub(crate) fn analyze_hunk_image(
         if sv.is_empty() {
             continue;
         }
-        if is_catch_swallow(lines, li, sv) {
+        if is_catch_swallow(lines, li, sv, lang, fs) {
             st.catch_swallow += 1;
         }
-        tokenize_line_atoms(sv, atoms);
-        if sv.contains("null") && (sv.contains("if") || sv.contains('?')) {
+        tokenize_line_atoms(sv, lang, fs, atoms);
+        if line_establishes_null_guard(sv, lang, fs) {
             for a in atoms.iter() {
                 if a.is_ident && !a.is_kw && !guarded.contains(&a.hash) {
                     guarded.push(a.hash);

@@ -2,7 +2,12 @@
 
 use std::borrow::Cow;
 
+pub use crate::lang::{FeatureSet, FileInfo, LangId, classify_file};
+
 /// Path-derived file role used across VALENCE feature extractors.
+///
+/// Under [`FeatureSet::V11`], `ProdJava (0)` and `TestJava (1)` serve as the universal
+/// production-source and test-source role slots (`FileRole::PROD_CODE` / `FileRole::TEST_CODE`).
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FileRole {
@@ -15,6 +20,9 @@ pub enum FileRole {
 }
 
 impl FileRole {
+    pub const PROD_CODE: Self = Self::ProdJava;
+    pub const TEST_CODE: Self = Self::TestJava;
+
     #[inline]
     pub const fn as_index(self) -> usize {
         self as usize

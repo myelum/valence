@@ -5,9 +5,10 @@
 //! zero `unsafe`) matching `extract_stage4.cpp`.
 
 use crate::full184::{
-    div_round_q10, div_round_q12, is_v05_guard_tok, isqrt_ratio_q10, log1p_q12_to_q10,
-    log1p_u128_q10,
+    V05_GUARD_TOKENS, div_round_q10, div_round_q12, is_v05_guard_tok, isqrt_ratio_q10,
+    log1p_q12_to_q10, log1p_u128_q10,
 };
+use crate::lang::{FeatureSet, LangId, char_literal_end, is_lang_guard, is_lang_keyword};
 use crate::math::fnv64_mix;
 use crate::s4_atoms::{lookup_sorted, rle_counts, sorted_inter};
 use crate::scan::FileRole;
@@ -19,8 +20,8 @@ const MAX_GRAPH_FILES: usize = 32;
 type CountList = Vec<(u64, u32)>;
 type CountPair<'a> = (&'a [(u64, u32)], &'a [(u64, u32)]);
 
-/// Exact sorted 42-token skip list for Gram co-edit graph (`COMMON_SKIP_ID` in `extract_stage4.cpp`).
-const COMMON_SKIP_ID: &[&str] = &[
+/// Exact sorted 40-token skip list for Gram co-edit graph (`COMMON_SKIP_ID` in `extract_stage4.cpp`).
+pub(crate) const COMMON_SKIP_ID: &[&str] = &[
     "LOG", "LOGGER", "add", "buf", "bytes", "conf", "config", "context", "ctx", "data", "end",
     "equals", "err", "get", "hashCode", "id", "idx", "in", "key", "len", "length", "log", "logger",
     "msg", "name", "off", "out", "pos", "put", "res", "result", "ret", "sb", "set", "size",
@@ -145,15 +146,67 @@ pub(crate) struct S4ExactAccum {
 }
 
 impl S4ExactAccum {
+    fn step_v11_non_ident(
+        &mut self,
+        bytes: &[u8],
+        i: usize,
+        lang: LangId,
+        is_add: bool,
+        trunc: &mut u8,
+    ) -> Result<Option<usize>, ()> {
+        let c = bytes[i];
+        if (c == b'/' && bytes.get(i + 1) == Some(&b'/')) || (c == b'#' && lang == LangId::Python) {
+            return Err(());
+        }
+        if c == b'"' || c == b'`' || (c == b'\'' && matches!(lang, LangId::Python | LangId::TsJs)) {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j] != c {
+                j += 1 + usize::from(bytes[j] == b'\\' && j + 1 < bytes.len());
+            }
+            return Ok(Some((j + 1).min(bytes.len())));
+        }
+        if c == b'\''
+            && let Some(next_i) = char_literal_end(bytes, i)
+        {
+            return Ok(Some(next_i));
+        }
+        if c == b'?' {
+            let next = bytes.get(i + 1).copied();
+            if lang == LangId::TsJs && matches!(next, Some(b'.' | b'?')) {
+                let tag: &[u8] = if next == Some(b'.') { b"?." } else { b"??" };
+                push_side(
+                    &mut self.f_ex_gp,
+                    &mut self.f_ex_gn,
+                    is_add,
+                    fnv64_mix(tag),
+                    trunc,
+                );
+                return Ok(Some(i + 2));
+            }
+            if lang == LangId::Rust {
+                push_side(
+                    &mut self.f_ex_gp,
+                    &mut self.f_ex_gn,
+                    is_add,
+                    fnv64_mix(b"?"),
+                    trunc,
+                );
+                return Ok(Some(i + 1));
+            }
+        }
+        Ok(None)
+    }
+
     pub(crate) fn record_changed_line(
         &mut self,
-        role: FileRole,
+        meta: (FileRole, LangId, FeatureSet),
         is_add: bool,
         body: &str,
         trimmed: &str,
         ignorable: bool,
         trunc: &mut u8,
     ) {
+        let (role, lang, fs) = meta;
         if !ignorable {
             let lh = fnv64_mix(trimmed.as_bytes());
             if role == FileRole::ProdJava {
@@ -166,6 +219,16 @@ impl S4ExactAccum {
         let bytes = body.as_bytes();
         let mut i = 0;
         while i < bytes.len() {
+            if fs == FeatureSet::V11 && lang != LangId::Java {
+                match self.step_v11_non_ident(bytes, i, lang, is_add, trunc) {
+                    Err(()) => break,
+                    Ok(Some(next_i)) => {
+                        i = next_i;
+                        continue;
+                    }
+                    Ok(None) => {}
+                }
+            }
             if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
                 let mut j = i + 1;
                 while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
@@ -173,11 +236,26 @@ impl S4ExactAccum {
                 }
                 let tok = &body[i..j];
                 if (2..=48).contains(&tok.len()) {
-                    if is_v05_guard_tok(tok) {
-                        let gh = fnv64_mix(tok.as_bytes());
-                        push_side(&mut self.f_ex_gp, &mut self.f_ex_gn, is_add, gh, trunc);
+                    let is_guard = if fs == FeatureSet::V10 || lang == LangId::Java {
+                        is_v05_guard_tok(tok)
+                    } else {
+                        is_lang_guard(tok, lang, fs, V05_GUARD_TOKENS)
+                    };
+                    if is_guard {
+                        push_side(
+                            &mut self.f_ex_gp,
+                            &mut self.f_ex_gn,
+                            is_add,
+                            fnv64_mix(tok.as_bytes()),
+                            trunc,
+                        );
                     }
-                    if tok.len() >= 3 && JAVA_KEYWORDS.binary_search(&tok).is_err() {
+                    let is_kw = if fs == FeatureSet::V10 || lang == LangId::Java {
+                        JAVA_KEYWORDS.binary_search(&tok).is_ok()
+                    } else {
+                        is_lang_keyword(tok, lang, fs)
+                    };
+                    if tok.len() >= 3 && !is_kw {
                         let idh = fnv64_mix(tok.as_bytes());
                         if role == FileRole::ProdJava {
                             push_side(&mut self.f_ex_p[0], &mut self.f_ex_n[0], is_add, idh, trunc);
