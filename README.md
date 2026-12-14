@@ -4,15 +4,15 @@
 
 # valence
 
-**Pure-integer, zero-dependency, sub-millisecond code defect risk engine in safe Rust.**
+**Pure-integer, zero-dependency, sub-millisecond code defect risk engine in Rust.**
 
-`valence` scores raw unified `git diff` patches for defect risk completely offline using `i8`/`i16`/`i32`/`i64` arithmetic only: zero floating-point operations, zero external Rust crates, `#![forbid(unsafe_code)]`, and no Python, PyTorch, or GPU required. Two frozen models (`51.6 KiB` Small and `7.6 KiB` Nano) ship compiled directly into the binary, verified by an embedded FIPS 180-4 SHA-256 check, alongside a bit-exact CUDA `sm_89` (`__dp4a`) batch kernel.
+`valence` scores raw unified `git diff` patches for defect risk completely offline using `i8`/`i16`/`i32`/`i64` arithmetic only: zero floating-point operations, zero external Rust crates, `#![deny(unsafe_code)]` (only 3 CPUID-guarded SIMD dispatch blocks in `src/simd_x86.rs`, or zero `unsafe` with `--no-default-features`), and no Python, PyTorch, or GPU required. Two frozen models (`51.6 KiB` Small and `7.6 KiB` Nano) ship compiled directly into the binary, verified by an embedded FIPS 180-4 SHA-256 check, alongside a bit-exact CUDA `sm_89` (`__dp4a`) batch kernel.
 
 [![CI](https://github.com/myelum/valence/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/myelum/valence/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 [![Rust](https://img.shields.io/badge/rust-1.99%2B%20%28edition%202024%29-orange)](Cargo.toml)
 [![Dependencies](https://img.shields.io/badge/external%20crates-0-brightgreen)](Cargo.toml)
-[![Safety](https://img.shields.io/badge/unsafe%20code-forbidden-brightgreen)](src/lib.rs)
+[![Safety](https://img.shields.io/badge/unsafe%20code-denied%20(3%20CPUID%20SIMD)-brightgreen)](src/lib.rs)
 
 ---
 
@@ -167,7 +167,7 @@ raw unified diff (bounded <= 2 MiB UTF-8 safe)
 ### Engineering guarantees
 
 - **Zero dependencies:** `Cargo.toml` has empty `[dependencies]` and `[dev-dependencies]`. Nothing is fetched from crates.io or the network.
-- **Zero `unsafe`, zero panics:** `#![forbid(unsafe_code)]`, `unwrap_used = "deny"`, `expect_used = "deny"`, `panic = "deny"` across the crate.
+- **Denied `unsafe`, zero panics:** `#![deny(unsafe_code)]` across the crate (`#![forbid(unsafe_code)]` in the CLI; only 3 runtime CPUID-guarded SIMD target-feature calls in `src/simd_x86.rs`, disabled cleanly via `--no-default-features`), with `unwrap_used = "deny"`, `expect_used = "deny"`, `panic = "deny"`.
 - **Zero floating-point math:** All feature extraction, standardization, MLP dot products, ODT traversal, fusion, and calibration run exclusively in `i8`/`i16`/`i32`/`i64`/`u16`/`u32`/`u64`/`u128`.
 - **Fail-closed binary codec & SHA-256 verification:** The `VALENCE1` parser rejects bad magic, unknown flags, dimension overflows, trailing bytes, or corrupt spans without panicking. Embedded weights are verified against pinned digests (`small_52kb`: `12282c4da2e75a29b43f193c82ed93b0d188cd775ea90e5894ff1272af38424e`; `nano_8kb`: `caa302e6977ed28ee5bd32b121a38c83cefbba7f368c7e22516bca3bf4b1fd8f`).
 - **Bit-exact CUDA `sm_89` kernel:** [`cuda/valence_sm89.cu`](cuda/valence_sm89.cu) implements the exact 3-part `__dp4a` integer split + branchless ODT + LUT256 pipeline with `0 LSB` difference against Rust:

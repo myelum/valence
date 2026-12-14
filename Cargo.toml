@@ -5,9 +5,13 @@ edition = "2024"
 rust-version = "1.99"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/myelum/valence"
-description = "Pure-integer, zero-dependency, sub-millisecond code defect risk engine in safe Rust"
+description = "Pure-integer, zero-dependency, sub-millisecond code defect risk engine in Rust"
 keywords = ["rust", "static-analysis", "code-review", "machine-learning", "integer"]
 categories = ["command-line-utilities", "development-tools"]
+
+[features]
+default = ["simd"]
+simd = []
 
 [dependencies]
 
@@ -15,12 +19,13 @@ categories = ["command-line-utilities", "development-tools"]
 
 [profile.release]
 opt-level = 3
-lto = "thin"
+lto = "fat"
 codegen-units = 1
-strip = "symbols"
+panic = "abort"
+strip = true
 
 [lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 unused_must_use = "deny"
 
 [lints.clippy]

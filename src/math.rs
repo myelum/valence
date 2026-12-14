@@ -1,22 +1,21 @@
-//! Pure-integer Q12/Q10 math, FNV-1a/Murmur3 hashing, SplitMix64, and Q7 trig LUT.
-//!
-//! Zero floating-point types/operations, zero `unsafe`, bit-exact with VALENCE v1.0.
+//! Pure-integer Q12/Q10 math, FNV-1a/Murmur3 hashing, SplitMix64, Q7 trig LUT, and entropy/JSD.
 
-/// Number of complex FHRR phasor channels (`64`).
 pub const CHANNELS: usize = 64;
-
-/// Fixed-point unity (`1.0 == 4096`) used across `CoreGeo` and FHRR wave energies.
 pub const Q12: i32 = 4096;
-
-/// Energy normalization constant for unit-amplitude 64-channel Q7 phasors: `127 * 127 * 64`.
 pub const SCALE_UNIT: i128 = 127 * 127 * 64;
-
+pub const LN2_Q16: i64 = 45_426;
 const LN2_Q20: u64 = 726_817;
-/// Standard 64-bit FNV-1a offset basis.
+
 pub const FNV_OFFSET_BASIS: u64 = 0xCBF2_9CE4_8422_2325;
 pub(crate) const FNV_PRIME: u64 = 0x0100_0000_01B3;
 const MURMUR_FIN: u64 = 0xFF51_AFD7_ED55_8CCD;
 
+pub(crate) const LF_HAS_UPPER_TF: u8 = 1 << 0;
+pub(crate) const LF_HAS_LPAREN: u8 = 1 << 1;
+pub(crate) const LF_HAS_LOWER_N: u8 = 1 << 2;
+pub(crate) const LF_HAS_LOWER_T: u8 = 1 << 3;
+
+#[rustfmt::skip]
 const QUADRANT_0: [i16; 65] = [
     127, 127, 127, 127, 126, 126, 126, 125, 125, 124, 123, 122, 122, 121, 120, 118, 117, 116, 115,
     113, 112, 111, 109, 107, 106, 104, 102, 100, 98, 96, 94, 92, 90, 88, 85, 83, 81, 78, 76, 73,
@@ -24,8 +23,7 @@ const QUADRANT_0: [i16; 65] = [
 ];
 
 const fn build_cos_lut() -> [i16; 256] {
-    let mut lut = [0i16; 256];
-    let mut k = 0usize;
+    let (mut lut, mut k) = ([0i16; 256], 0usize);
     while k < 256 {
         lut[k] = if k <= 64 {
             QUADRANT_0[k]
@@ -41,7 +39,6 @@ const fn build_cos_lut() -> [i16; 256] {
     lut
 }
 
-/// 256-entry Q7 cosine lookup table.
 pub const COS_LUT: [i16; 256] = build_cos_lut();
 
 #[inline]
@@ -55,15 +52,20 @@ pub const fn sin_u8(theta: u8) -> i32 {
 }
 
 #[inline]
-pub const fn splitmix64(mut x: u64) -> u64 {
-    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = x;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+pub const fn splitmix64(x: u64) -> u64 {
+    let mut s = x;
+    splitmix64_next(&mut s)
+}
+
+#[inline]
+pub(crate) const fn splitmix64_next(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let z = (*state ^ (*state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
 }
 
-/// `round(16384 * ln(1 + j / 256))` for `j in 0..=256`.
+#[rustfmt::skip]
 const LN_MANTISSA_Q14: [u16; 257] = [
     0, 64, 128, 191, 254, 317, 380, 442, 504, 566, 628, 689, 751, 812, 872, 933, 993, 1053, 1113,
     1173, 1232, 1292, 1351, 1410, 1468, 1527, 1585, 1643, 1701, 1758, 1816, 1873, 1930, 1987, 2043,
@@ -84,7 +86,7 @@ const LN_MANTISSA_Q14: [u16; 257] = [
     11196, 11228, 11260, 11292, 11324, 11357,
 ];
 
-/// `round(16384 * log2(1 + j / 256))` for `j in 0..=256`.
+#[rustfmt::skip]
 const LOG2_MANTISSA_Q14: [u16; 257] = [
     0, 92, 184, 275, 366, 457, 548, 638, 727, 817, 906, 994, 1083, 1171, 1259, 1346, 1433, 1520,
     1606, 1692, 1778, 1864, 1949, 2034, 2118, 2202, 2286, 2370, 2453, 2537, 2619, 2702, 2784, 2866,
@@ -107,86 +109,232 @@ const LOG2_MANTISSA_Q14: [u16; 257] = [
 ];
 
 #[inline]
-const fn interp_mantissa_q22(v: u64, bit_pos: u32, table: &[u16; 257]) -> u64 {
-    let frac = v - (1u64 << bit_pos);
-    let scaled = if bit_pos >= 16 {
-        frac >> (bit_pos - 16)
+pub fn clamp_i16(v: i64) -> i16 {
+    v.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
+}
+
+#[inline]
+pub const fn isqrt_u128(n: u128) -> u128 {
+    n.isqrt()
+}
+
+#[inline]
+const fn interp_q22(v: u64, bp: u32, tbl: &[u16; 257]) -> u64 {
+    let frac = v - (1u64 << bp);
+    let sc = if bp >= 16 {
+        frac >> (bp - 16)
     } else {
-        frac << (16 - bit_pos)
+        frac << (16 - bp)
     };
-    let idx = (scaled >> 8) as usize;
-    let rem = scaled & 0xFF;
-    let y0 = table[idx] as u64;
-    let y1 = table[idx + 1] as u64;
-    (y0 << 8) + (y1 - y0) * rem
+    let (idx, rem) = ((sc >> 8) as usize, sc & 0xFF);
+    let y0 = tbl[idx] as u64;
+    (y0 << 8) + ((tbl[idx + 1] as u64) - y0) * rem
 }
 
-/// Computes `round(4096 * ln(1 + x_q12 / 4096))` in pure integer arithmetic (`<= 1 LSB` error).
 #[inline]
-pub const fn log1p_q12(x_q12: u64) -> i32 {
+const fn log1p_sum_q22(x_q12: u64) -> u64 {
     let v = x_q12.saturating_add(Q12 as u64);
-    let bit_pos = 63 - v.leading_zeros();
-    let exp = (bit_pos - 12) as u64;
-    let mant_q22 = interp_mantissa_q22(v, bit_pos, &LN_MANTISSA_Q14);
-    let sum_q22 = ((exp * LN2_Q20) << 2) + mant_q22;
-    ((sum_q22 + (1 << 9)) >> 10) as i32
+    let bp = 63 - v.leading_zeros();
+    (((bp - 12) as u64 * LN2_Q20) << 2) + interp_q22(v, bp, &LN_MANTISSA_Q14)
 }
 
-/// Computes `round(1024 * ln(1 + x_q12 / 4096))` directly from `Q22` without double rounding.
 #[inline]
-pub const fn log1p_q10(x_q12: u64) -> i32 {
-    let v = x_q12.saturating_add(Q12 as u64);
-    let bit_pos = 63 - v.leading_zeros();
-    let exp = (bit_pos - 12) as u64;
-    let mant_q22 = interp_mantissa_q22(v, bit_pos, &LN_MANTISSA_Q14);
-    let sum_q22 = ((exp * LN2_Q20) << 2) + mant_q22;
-    ((sum_q22 + (1 << 11)) >> 12) as i32
+pub const fn log1p_q12(x: u64) -> i32 {
+    ((log1p_sum_q22(x) + (1 << 9)) >> 10) as i32
 }
-
-/// Computes `round(4096 * ln(1 + n))` for an integer count `n`.
+#[inline]
+pub const fn log1p_q10(x: u64) -> i32 {
+    ((log1p_sum_q22(x) + (1 << 11)) >> 12) as i32
+}
 #[inline]
 pub const fn log1p_count_q12(n: u64) -> i32 {
     log1p_q12(n.saturating_mul(Q12 as u64))
 }
-
-/// Computes `round(1024 * ln(1 + n))` for an integer count `n` without double rounding.
 #[inline]
 pub const fn log1p_count_q10(n: u64) -> i32 {
     log1p_q10(n.saturating_mul(Q12 as u64))
 }
 
-/// Computes `round(4096 * log2(n))` for `n > 1`, returning `0` for `n <= 1`.
 #[inline]
 pub const fn log2_count_q12(n: u64) -> i32 {
     if n <= 1 {
         return 0;
     }
-    let bit_pos = 63 - n.leading_zeros();
-    let mant_q22 = interp_mantissa_q22(n, bit_pos, &LOG2_MANTISSA_Q14);
-    let mant_q12 = (mant_q22 + (1 << 9)) >> 10;
-    (((bit_pos as u64) << 12) + mant_q12) as i32
+    let bp = 63 - n.leading_zeros();
+    let mant = (interp_q22(n, bp, &LOG2_MANTISSA_Q14) + (1 << 9)) >> 10;
+    (((bp as u64) << 12) + mant) as i32
 }
 
-/// Exact integer Shannon entropy `H = log2(tot) - (1/tot) * sum(c * log2(c))` in `Q12`.
-pub fn shannon_entropy_q12(counts: &[u32]) -> i32 {
-    let mut tot: u64 = 0;
-    for &c in counts {
-        tot = tot.saturating_add(u64::from(c));
+#[inline]
+pub fn ln_u64_q12(n: u64) -> i32 {
+    if n <= 1 {
+        0
+    } else {
+        ((i64::from(log2_count_q12(n)) * LN2_Q16 + 32_768) >> 16) as i32
     }
+}
+
+#[inline]
+pub fn slog1p_u64_q10(n: u64) -> i16 {
+    clamp_i16(i64::from(log1p_count_q10(n)))
+}
+#[inline]
+pub fn slog1p_i64_q10(n: i64) -> i16 {
+    let m = slog1p_u64_q10(n.unsigned_abs());
+    if n < 0 { m.saturating_neg() } else { m }
+}
+#[inline]
+pub fn ratio_q10(num: u64, den: u64) -> i16 {
+    if den == 0 {
+        0
+    } else {
+        ((u128::from(num) << 10) / u128::from(den)).min(i16::MAX as u128) as i16
+    }
+}
+#[inline]
+pub(crate) fn log1p_q12_to_q10(x: u64) -> i16 {
+    clamp_i16(i64::from(log1p_q10(x)))
+}
+
+#[inline]
+pub(crate) fn log1p_u128_q10(n: u128) -> i16 {
+    if n <= u128::from(u64::MAX >> 12) {
+        return log1p_q12_to_q10((n as u64) << 12);
+    }
+    let v = n.saturating_add(1);
+    let shift = (127 - v.leading_zeros()).saturating_sub(12);
+    let exp_q12 = (u64::from(shift) * 726_817 + 128) >> 8;
+    let mant_q12 = log1p_q12(((v >> shift) as u64).saturating_sub(4096)) as u64;
+    clamp_i16(((exp_q12 + mant_q12 + 2) >> 2) as i64)
+}
+
+#[inline]
+pub(crate) fn slog1p_half_u64_q10(x: u64) -> i16 {
+    log1p_q12_to_q10(x.saturating_mul(2048))
+}
+#[inline]
+pub(crate) fn slog1p_half_q10(x: i64) -> i16 {
+    let m = slog1p_half_u64_q10(x.unsigned_abs());
+    if x < 0 { m.saturating_neg() } else { m }
+}
+#[inline]
+pub(crate) fn div_round_q10(n: u128, d: u128) -> i16 {
+    n.saturating_mul(1024)
+        .saturating_add(d >> 1)
+        .checked_div(d)
+        .map_or(0, |v| v.min(i16::MAX as u128) as i16)
+}
+#[inline]
+pub(crate) fn div_round_signed_q10(n: i128, d: u128) -> i16 {
+    let Some(q) = n
+        .unsigned_abs()
+        .saturating_mul(1024)
+        .saturating_add(d >> 1)
+        .checked_div(d)
+    else {
+        return 0;
+    };
+    let m = q.min(i16::MAX as u128) as i64;
+    clamp_i16(if n < 0 { -m } else { m })
+}
+#[inline]
+pub(crate) fn div_round_q12(n: u128, d: u128) -> u64 {
+    n.saturating_mul(4096)
+        .saturating_add(d >> 1)
+        .checked_div(d)
+        .map_or(0, |v| v.min(u128::from(u64::MAX)) as u64)
+}
+#[inline]
+pub(crate) fn div_round_signed_i128(n: i128, d: i128) -> i128 {
+    if n >= 0 {
+        n.saturating_add(d >> 1) / d
+    } else {
+        -((n.unsigned_abs().saturating_add((d as u128) >> 1) / (d as u128)) as i128)
+    }
+}
+#[inline]
+pub(crate) fn isqrt_ratio_q10(n: u128, prod: u128) -> i16 {
+    if n == 0 || prod == 0 {
+        return 0;
+    }
+    let den = if prod <= (u128::MAX >> 24) {
+        (prod << 24).isqrt()
+    } else {
+        prod.isqrt() << 12
+    };
+    if den == 0 {
+        0
+    } else {
+        div_round_q10(n.saturating_mul(4096), den)
+    }
+}
+
+pub fn shannon_entropy_q12(counts: &[u32]) -> i32 {
+    let tot: u64 = counts
+        .iter()
+        .fold(0, |a, &c| a.saturating_add(u64::from(c)));
     if tot <= 1 {
         return 0;
     }
-    let log2_tot = u128::from(log2_count_q12(tot) as u64);
-    let mut sum_c_log2: u128 = 0;
-    for &c in counts {
-        if c > 1 {
-            let lg = u128::from(log2_count_q12(u64::from(c)) as u64);
-            sum_c_log2 = sum_c_log2.saturating_add(u128::from(c) * lg);
+    let sum: u128 = counts.iter().filter(|&&c| c > 1).fold(0, |a, &c| {
+        a.saturating_add(u128::from(c) * u128::from(log2_count_q12(u64::from(c)) as u64))
+    });
+    let t = u128::from(tot);
+    u128::from(log2_count_q12(tot) as u64)
+        .saturating_sub((sum + (t >> 1)) / t)
+        .min(i32::MAX as u128) as i32
+}
+
+pub fn entropy_h1_h2_q10(hist: &[u32; 256], tot: u32) -> (i16, i16, u32) {
+    if tot == 0 {
+        return (0, 0, 0);
+    }
+    let h1 = clamp_i16((i64::from(shannon_entropy_q12(hist)) * LN2_Q16 + (1 << 17)) >> 18);
+    let (mut uniq, mut sum_c2) = (0u32, 0u64);
+    for &c in hist {
+        if c > 0 {
+            uniq += 1;
+            sum_c2 = sum_c2.saturating_add(u64::from(c) * u64::from(c));
         }
     }
-    let tot_u128 = u128::from(tot);
-    let avg_log2 = (sum_c_log2 + (tot_u128 >> 1)) / tot_u128;
-    log2_tot.saturating_sub(avg_log2).min(i32::MAX as u128) as i32
+    let h2 = clamp_i16(
+        ((2 * i64::from(ln_u64_q12(u64::from(tot))) - i64::from(ln_u64_q12(sum_c2.max(1)))).max(0)
+            + 2)
+            >> 2,
+    );
+    (h1, h2, uniq)
+}
+
+pub fn jsd_l1_q10(a: &[u32; 256], ta: u32, b: &[u32; 256], tb: u32) -> (i16, i16) {
+    if ta == 0 || tb == 0 {
+        return (0, 0);
+    }
+    let (ta64, tb64, mut js, mut l1) = (u64::from(ta), u64::from(tb), 0i128, 0u64);
+    for k in 0..256 {
+        if a[k] == 0 && b[k] == 0 {
+            continue;
+        }
+        let (pa, pb) = (
+            (u64::from(a[k]) << 20) / ta64,
+            (u64::from(b[k]) << 20) / tb64,
+        );
+        l1 = l1.saturating_add(pa.abs_diff(pb));
+        let sum = pa + pb;
+        if sum == 0 {
+            continue;
+        }
+        let ls = i128::from(ln_u64_q12(sum));
+        if pa > 0 {
+            js += i128::from(pa) * (i128::from(ln_u64_q12(pa << 1)) - ls);
+        }
+        if pb > 0 {
+            js += i128::from(pb) * (i128::from(ln_u64_q12(pb << 1)) - ls);
+        }
+    }
+    (
+        clamp_i16(((js.max(0) + (1 << 22)) >> 23) as i64),
+        clamp_i16(((l1 + (1 << 10)) >> 11) as i64),
+    )
 }
 
 #[inline]
@@ -194,10 +342,19 @@ pub(crate) const fn fnv64_byte(h: u64, byte: u8) -> u64 {
     (h ^ (byte as u64)).wrapping_mul(FNV_PRIME)
 }
 
-/// Feeds a byte slice into a running FNV-1a 64-bit state.
 #[inline]
 pub const fn fnv64_step(mut h: u64, bytes: &[u8]) -> u64 {
     let mut i = 0;
+    while i + 4 <= bytes.len() {
+        h = fnv64_byte(
+            fnv64_byte(
+                fnv64_byte(fnv64_byte(h, bytes[i]), bytes[i + 1]),
+                bytes[i + 2],
+            ),
+            bytes[i + 3],
+        );
+        i += 4;
+    }
     while i < bytes.len() {
         h = fnv64_byte(h, bytes[i]);
         i += 1;
@@ -205,7 +362,6 @@ pub const fn fnv64_step(mut h: u64, bytes: &[u8]) -> u64 {
     h
 }
 
-/// Applies the Murmur3 64-bit avalanche finalizer to an FNV-1a state.
 #[inline]
 pub const fn fnv64_finish(mut h: u64) -> u64 {
     h ^= h >> 33;
@@ -213,16 +369,43 @@ pub const fn fnv64_finish(mut h: u64) -> u64 {
     h ^ (h >> 33)
 }
 
-/// FNV-1a 64-bit hash with Murmur3 avalanche finalizer.
+const fn build_lf_lut() -> [u8; 256] {
+    let mut t = [0u8; 256];
+    t[b'T' as usize] = LF_HAS_UPPER_TF;
+    t[b'F' as usize] = LF_HAS_UPPER_TF;
+    t[b'(' as usize] = LF_HAS_LPAREN;
+    t[b'n' as usize] = LF_HAS_LOWER_N;
+    t[b't' as usize] = LF_HAS_LOWER_T;
+    t
+}
+pub(crate) static LF_LUT: [u8; 256] = build_lf_lut();
+
+#[inline]
+pub(crate) fn fnv64_mix_and_flags(bytes: &[u8]) -> (u64, u8) {
+    let (mut h, mut fl) = (FNV_OFFSET_BASIS, 0u8);
+    for &b in bytes {
+        h = fnv64_byte(h, b);
+        fl |= LF_LUT[usize::from(b)];
+    }
+    (fnv64_finish(h), fl)
+}
+
 #[inline]
 pub const fn fnv64_mix(bytes: &[u8]) -> u64 {
     fnv64_finish(fnv64_step(FNV_OFFSET_BASIS, bytes))
 }
-
-/// FNV-1a 64-bit hash over `prefix || b':' || token` with Murmur3 finalizer.
 #[inline]
-pub const fn fnv64_pair(prefix: &[u8], token: &[u8]) -> u64 {
-    let h = fnv64_step(FNV_OFFSET_BASIS, prefix);
-    let h = fnv64_byte(h, b':');
-    fnv64_finish(fnv64_step(h, token))
+pub const fn fnv64_pair(p: &[u8], t: &[u8]) -> u64 {
+    fnv64_finish(fnv64_step(
+        fnv64_byte(fnv64_step(FNV_OFFSET_BASIS, p), b':'),
+        t,
+    ))
+}
+#[inline]
+pub(crate) fn fnv64_pair_lower(p: &[u8], t: &[u8]) -> u64 {
+    let mut h = fnv64_byte(fnv64_step(FNV_OFFSET_BASIS, p), b':');
+    for &b in t {
+        h = fnv64_byte(h, b.to_ascii_lowercase());
+    }
+    fnv64_finish(h)
 }
