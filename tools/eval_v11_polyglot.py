@@ -353,11 +353,18 @@ def build_test4_latency_stream(test4_meta_csv: Path, repos_dir: Path, out_stream
 
 
 def main() -> None:
+    repo_default = str(Path(__file__).resolve().parent.parent)
     ap = argparse.ArgumentParser()
-    ap.add_argument("--repo-dir", default="/mnt/Sabrent/homelab/.crew/valence-v11")
-    ap.add_argument("--ml-dir", default="/mnt/Sabrent/homelab/spinor-cpu/data/multilang-eval")
-    ap.add_argument("--repos-dir", default="/mnt/Sabrent/homelab/spinor-cpu/data/eval-repos")
-    ap.add_argument("--out-json", default="/mnt/Sabrent/homelab/.crew/valence-v11/benchmarks/v11_polyglot_results.json")
+    ap.add_argument("--repo-dir", default=os.environ.get("VALENCE_REPO_DIR", repo_default))
+    ap.add_argument("--ml-dir", default=os.environ.get("VALENCE_ML_DIR", "./data/multilang-eval"))
+    ap.add_argument("--repos-dir", default=os.environ.get("VALENCE_REPOS_DIR", "./data/eval-repos"))
+    ap.add_argument(
+        "--out-json",
+        default=os.environ.get(
+            "VALENCE_OUT_JSON",
+            str(Path(repo_default) / "benchmarks" / "v11_polyglot_results.json"),
+        ),
+    )
     args = ap.parse_args()
 
     t0 = time.time()

@@ -23,10 +23,27 @@ use valence::{
     triage_features_q10,
 };
 
-const ORACLE_BIN: &str = "/mnt/Sabrent/homelab/noci/oracle/target/release/valence";
-const CORPUS_BIN: &str = "/mnt/Sabrent/homelab/noci/bench/corpus.bin";
-const GOLDEN_V10_BIN: &str = "/mnt/Sabrent/homelab/noci/bench/golden_v10.bin";
-const GOLDEN_V11_BIN: &str = "/mnt/Sabrent/homelab/noci/bench/golden_v11.bin";
+fn env_existing_path(var: &str) -> Option<String> {
+    std::env::var(var)
+        .ok()
+        .filter(|p| !p.is_empty() && Path::new(p).exists())
+}
+
+fn oracle_bin() -> Option<String> {
+    env_existing_path("VALENCE_ORACLE_BIN")
+}
+
+fn corpus_bin() -> Option<String> {
+    env_existing_path("VALENCE_CORPUS_BIN")
+}
+
+fn golden_v10_bin() -> Option<String> {
+    env_existing_path("VALENCE_GOLDEN_V10_BIN")
+}
+
+fn golden_v11_bin() -> Option<String> {
+    env_existing_path("VALENCE_GOLDEN_V11_BIN")
+}
 
 fn valence_bin() -> &'static str {
     env!("CARGO_BIN_EXE_valence")
@@ -53,8 +70,8 @@ impl Rng {
     }
 }
 
-fn load_corpus() -> Vec<Vec<u8>> {
-    let raw = fs::read(CORPUS_BIN).expect("read corpus.bin");
+fn load_corpus(path: &str) -> Vec<Vec<u8>> {
+    let raw = fs::read(path).expect("read corpus.bin");
     let mut diffs = Vec::new();
     let mut pos = 0usize;
     while pos < raw.len() {
@@ -82,9 +99,9 @@ fn run_bin(bin: &str, args: &[&str], stdin_bytes: &[u8]) -> (Option<i32>, Vec<u8
     (out.status.code(), out.stdout, out.stderr)
 }
 
-fn oracle_extract_full184(diff: &str, fs_str: &str) -> ([i16; VALENCE_FULL_DIM], u8) {
+fn oracle_extract_full184(oracle: &str, diff: &str, fs_str: &str) -> ([i16; VALENCE_FULL_DIM], u8) {
     let (code, stdout, stderr) = run_bin(
-        ORACLE_BIN,
+        oracle,
         &["extract-diff", "--full184", "--featureset", fs_str],
         diff.as_bytes(),
     );
@@ -114,21 +131,21 @@ fn oracle_extract_full184(diff: &str, fs_str: &str) -> ([i16; VALENCE_FULL_DIM],
 }
 
 fn assert_oracle_full184_eq(diff: &str, fs: FeatureSet, label: &str) {
-    if !Path::new(ORACLE_BIN).exists() {
+    let Some(oracle) = oracle_bin() else {
         return;
-    }
+    };
     let ext = extract_full184_diff_with_featureset(diff, fs);
-    let (ora_feats, ora_tf) = oracle_extract_full184(diff, fs.as_str());
+    let (ora_feats, ora_tf) = oracle_extract_full184(&oracle, diff, fs.as_str());
     assert_eq!(
         ext.truncated_flags, ora_tf,
         "{label} ({:?}) truncated_flags mismatch: got 0x{:02x} vs oracle 0x{:02x}",
         fs, ext.truncated_flags, ora_tf
     );
-    for i in 0..VALENCE_FULL_DIM {
+    for (i, &ora_val) in ora_feats.iter().enumerate().take(VALENCE_FULL_DIM) {
         assert_eq!(
-            ext.features_q10[i], ora_feats[i],
-            "{label} ({:?}) slot {i} mismatch: got {} vs oracle {}",
-            fs, ext.features_q10[i], ora_feats[i]
+            ext.features_q10[i], ora_val,
+            "{label} ({:?}) slot {i} mismatch: got {} vs oracle {ora_val}",
+            fs, ext.features_q10[i]
         );
     }
 }
@@ -149,19 +166,21 @@ fn mask_elapsed_us(s: &str) -> String {
 
 #[test]
 fn golden_v10_and_v11_exact_parity() {
-    if !Path::new(CORPUS_BIN).exists() {
+    let (Some(corpus_path), Some(g10), Some(g11)) =
+        (corpus_bin(), golden_v10_bin(), golden_v11_bin())
+    else {
         return;
-    }
-    let diffs = load_corpus();
+    };
+    let diffs = load_corpus(&corpus_path);
     for (golden_path, fs, small_prof, nano_prof) in [
         (
-            GOLDEN_V10_BIN,
+            g10.as_str(),
             FeatureSet::V10,
             ValenceProfile::Small,
             ValenceProfile::Nano,
         ),
         (
-            GOLDEN_V11_BIN,
+            g11.as_str(),
             FeatureSet::V11,
             ValenceProfile::SmallV11,
             ValenceProfile::NanoV11,
@@ -326,8 +345,8 @@ fn t2_p0_crash_repro_and_metamorphic_parity() {
     assert_eq!(p0_46.len(), p0_meta.len());
     for fs in [FeatureSet::V10, FeatureSet::V11] {
         let got = extract_full184_diff_with_featureset(p0_46, fs);
-        if Path::new(ORACLE_BIN).exists() {
-            let (ora_f, ora_tf) = oracle_extract_full184(p0_meta, fs.as_str());
+        if let Some(oracle) = oracle_bin() {
+            let (ora_f, ora_tf) = oracle_extract_full184(&oracle, p0_meta, fs.as_str());
             assert_eq!(got.features_q10, ora_f);
             assert_eq!(got.truncated_flags, ora_tf);
         }
@@ -354,8 +373,8 @@ fn t2_p0_crash_repro_and_metamorphic_parity() {
     assert_eq!(long_p0.len(), long_meta.len());
     let got_long = extract_full184_diff_with_featureset(&long_p0, FeatureSet::V10);
     assert_ne!(got_long.truncated_flags & TRUNC_LINE_BYTES, 0);
-    if Path::new(ORACLE_BIN).exists() {
-        let (ora_f, ora_tf) = oracle_extract_full184(&long_meta, "v10");
+    if let Some(oracle) = oracle_bin() {
+        let (ora_f, ora_tf) = oracle_extract_full184(&oracle, &long_meta, "v10");
         assert_eq!(got_long.features_q10, ora_f);
         assert_eq!(got_long.truncated_flags, ora_tf);
     }
@@ -478,9 +497,9 @@ fn t8_two_mib_utf8_cut_boundaries_parity() {
             .expect("score 2mib");
             assert_ne!(rep.truncation_flags & u32::from(TRUNC_DIFF_BYTES), 0);
 
-            if Path::new(ORACLE_BIN).exists() {
+            if let Some(oracle) = oracle_bin() {
                 let (c_new, out_new, _) = run_bin(valence_bin(), &["score", "--json"], &buf);
-                let (c_ora, out_ora, _) = run_bin(ORACLE_BIN, &["score", "--json"], &buf);
+                let (c_ora, out_ora, _) = run_bin(&oracle, &["score", "--json"], &buf);
                 assert_eq!(c_new, c_ora);
                 assert_eq!(
                     mask_elapsed_us(&String::from_utf8_lossy(&out_new)),
@@ -499,8 +518,8 @@ fn t9_invalid_utf8_contract_parity() {
 
     let (c_ext, _, err_ext) = run_bin(valence_bin(), &["extract-diff"], bad);
     assert_eq!(c_ext, Some(2));
-    if Path::new(ORACLE_BIN).exists() {
-        let (oc_ext, _, oerr_ext) = run_bin(ORACLE_BIN, &["extract-diff"], bad);
+    if let Some(oracle) = oracle_bin() {
+        let (oc_ext, _, oerr_ext) = run_bin(&oracle, &["extract-diff"], bad);
         assert_eq!(c_ext, oc_ext);
         assert_eq!(err_ext, oerr_ext);
     }
@@ -623,12 +642,12 @@ fn t13_per_language_samples_all_models_parity() {
     for (name, diff) in samples {
         assert_oracle_full184_eq(diff, FeatureSet::V10, name);
         assert_oracle_full184_eq(diff, FeatureSet::V11, name);
-        if Path::new(ORACLE_BIN).exists() {
+        if let Some(oracle) = oracle_bin() {
             for model in ["small", "nano", "small-v11", "nano-v11"] {
                 for calib in ["step", "interp"] {
                     let args = ["score", "--json", "--model", model, "--calib", calib];
                     let (cn, on, _) = run_bin(valence_bin(), &args, diff.as_bytes());
-                    let (co, oo, _) = run_bin(ORACLE_BIN, &args, diff.as_bytes());
+                    let (co, oo, _) = run_bin(&oracle, &args, diff.as_bytes());
                     assert_eq!(cn, co, "{name} {model} {calib} exit");
                     assert_eq!(
                         mask_elapsed_us(&String::from_utf8_lossy(&on)),
@@ -677,9 +696,9 @@ fn t14_model_codec_mutation_fuzz_and_roundtrip() {
 
 #[test]
 fn t18_cli_argv_matrix_parity() {
-    if !Path::new(ORACLE_BIN).exists() {
+    let Some(oracle) = oracle_bin() else {
         return;
-    }
+    };
     let tiny = b"diff --git a/src/lib.rs b/src/lib.rs\n@@ -1 +1 @@\n-let a = 1;\n+let a = 2;\n";
     let cases: &[&[&str]] = &[
         &["--version"],
@@ -705,7 +724,7 @@ fn t18_cli_argv_matrix_parity() {
     ];
     for args in cases {
         let (cn, on, en) = run_bin(valence_bin(), args, tiny);
-        let (co, oo, eo) = run_bin(ORACLE_BIN, args, tiny);
+        let (co, oo, eo) = run_bin(&oracle, args, tiny);
         assert_eq!(cn, co, "argv {args:?} exit code");
         assert_eq!(
             mask_elapsed_us(&String::from_utf8_lossy(&on)),
@@ -746,10 +765,10 @@ diff --git a/src/lt.rs b/src/lt.rs
 
 #[test]
 fn t14_exhaustive_triage_zero_false_decisions_and_honest_not_high() {
-    if !Path::new(CORPUS_BIN).exists() {
+    let Some(corpus_path) = corpus_bin() else {
         return;
-    }
-    let corpus = load_corpus();
+    };
+    let corpus = load_corpus(&corpus_path);
     let profiles = [
         ValenceProfile::Small,
         ValenceProfile::Nano,
@@ -872,18 +891,32 @@ fn t14_exhaustive_triage_zero_false_decisions_and_honest_not_high() {
 
 #[test]
 fn t15_batch_single_vs_14_threads_byte_identical() {
-    if !Path::new(CORPUS_BIN).exists() {
+    let Some(corpus_path) = corpus_bin() else {
         return;
-    }
+    };
     let pid = std::process::id();
     let tmp1 = std::env::temp_dir().join(format!("valence_t15_{pid}_1t.bin"));
     let tmp14 = std::env::temp_dir().join(format!("valence_t15_{pid}_14t.bin"));
     for extra in [&[][..], &["--triage", "--mode", "fail-on-high"][..]] {
         let t1s = tmp1.to_string_lossy().into_owned();
         let t14s = tmp14.to_string_lossy().into_owned();
-        let mut a1 = vec!["batch", CORPUS_BIN, "--threads", "1", "--out", &t1s];
+        let mut a1 = vec![
+            "batch",
+            corpus_path.as_str(),
+            "--threads",
+            "1",
+            "--out",
+            &t1s,
+        ];
         a1.extend_from_slice(extra);
-        let mut a14 = vec!["batch", CORPUS_BIN, "--threads", "14", "--out", &t14s];
+        let mut a14 = vec![
+            "batch",
+            corpus_path.as_str(),
+            "--threads",
+            "14",
+            "--out",
+            &t14s,
+        ];
         a14.extend_from_slice(extra);
 
         let (c1, o1, e1) = run_bin(valence_bin(), &a1, b"");

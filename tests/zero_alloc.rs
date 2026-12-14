@@ -44,26 +44,31 @@ unsafe impl GlobalAlloc for CountingAlloc {
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
 
-const CORPUS_BIN: &str = "/mnt/Sabrent/homelab/noci/bench/corpus.bin";
 const MAX_WS_BYTES: usize = 1_536 * 1024; // 1.5 MiB
 
 fn load_corpus() -> Vec<Vec<u8>> {
-    let raw = fs::read(CORPUS_BIN).expect("read corpus.bin");
-    let (mut out, mut off) = (Vec::new(), 0usize);
-    while off < raw.len() {
-        let len = u32::from_le_bytes(raw[off..off + 4].try_into().expect("hdr")) as usize;
-        off += 4;
-        out.push(raw[off..off + len].to_vec());
-        off += len;
+    if let Ok(path) = std::env::var("VALENCE_CORPUS_BIN")
+        && !path.is_empty()
+        && Path::new(&path).exists()
+    {
+        let raw = fs::read(&path).expect("read corpus.bin");
+        let (mut out, mut off) = (Vec::new(), 0usize);
+        while off < raw.len() {
+            let len = u32::from_le_bytes(raw[off..off + 4].try_into().expect("hdr")) as usize;
+            off += 4;
+            out.push(raw[off..off + len].to_vec());
+            off += len;
+        }
+        return out;
     }
-    out
+    vec![
+        b"diff --git a/src/lib.rs b/src/lib.rs\n@@ -1,3 +1,5 @@\n pub fn f(x: i32) -> i32 {\n-    x + 1\n+    if x < 0 { return 0; }\n+    x.saturating_add(2)\n }\n".to_vec(),
+        b"diff --git a/src/app.py b/src/app.py\n@@ -10,2 +10,4 @@\n def run(items):\n-    return [i for i in items]\n+    if not items:\n+        return []\n+    return [i * 2 for i in items]\n".to_vec(),
+    ]
 }
 
 #[test]
 fn t11_workspace_peak_budget_and_zero_steady_state_allocations() {
-    if !Path::new(CORPUS_BIN).exists() {
-        return;
-    }
     let corpus = load_corpus();
     // Pre-initialize embedded models before steady-state measurement.
     let _ = embedded_model(ValenceProfile::Small).expect("small");
